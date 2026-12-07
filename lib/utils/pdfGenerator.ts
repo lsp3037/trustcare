@@ -8,257 +8,595 @@ export interface OrderPdfData {
   services?: any[];
 }
 
-export function generateOrderPdf({ order, company, client, items = [], services = [] }: OrderPdfData) {
+interface LoadedImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+const PAGE_WIDTH = 210;
+const PAGE_HEIGHT = 297;
+const MARGIN_X = 15;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 180mm
+const BOTTOM_LIMIT = 276;
+
+export function formatBRL(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const isNeg = safe < 0;
+  const abs = Math.abs(safe);
+  const [intPart, decPart] = abs.toFixed(2).split('.');
+  const withThousands = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${isNeg ? '-' : ''}R$ ${withThousands},${decPart}`;
+}
+
+function stripHtml(html: string): string {
+  if (!html) return '';
+  let text = String(html);
+  text = text.replace(/&amp;/g, '&');
+  text = text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/✅/g, '[OK] ')
+    .replace(/❌/g, '[X] ')
+    .replace(/✔️/g, '[OK] ')
+    .replace(/✖️/g, '[X] ')
+    .replace(/<\/(p|div|h[1-6])>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<li>/gi, '• ')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<[^>]*>?/gm, '')
+    .replace(/[\u2700-\u27BF]/g, '')
+    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
+    .replace(/\n\s*\n/g, '\n')
+    .trim();
+  return text;
+}
+
+async function loadImageAsPngDataUrl(url?: string): Promise<LoadedImage | null> {
+  if (!url || typeof window === 'undefined') return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+
+  try {
+    let srcUrl = url;
+    let objectUrl: string | null = null;
+
+    if (!url.startsWith('data:')) {
+      const response = await fetch(url, { mode: 'cors', signal: controller.signal });
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      objectUrl = URL.createObjectURL(blob);
+      srcUrl = objectUrl;
+    }
+
+    const loaded = await new Promise<LoadedImage | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 200;
+          canvas.height = img.naturalHeight || 200;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.drawImage(img, 0, 0);
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            width: canvas.width,
+            height: canvas.height,
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = srcUrl;
+    });
+
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
+    return loaded;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function formatCompanyAddress(company: any): string {
+  if (!company) return '';
+  const street = [company.address_street, company.address_number].filter(Boolean).join(', ');
+  const cityState = [company.address_city, company.address_state].filter(Boolean).join(' - ');
+  const parts = [street, company.address_district, cityState].filter(Boolean);
+  return parts.join(' • ');
+}
+
+function getStatusColors(status: string): { bg: [number, number, number]; text: [number, number, number]; border: [number, number, number] } {
+  const normalized = (status || '').toLowerCase();
+  if (normalized.includes('conclu') || normalized.includes('entregue') || normalized.includes('aprovad') || normalized.includes('pronto')) {
+    return { bg: [209, 250, 229], text: [6, 95, 70], border: [167, 243, 208] };
+  }
+  if (normalized.includes('cancel') || normalized.includes('recusad')) {
+    return { bg: [254, 226, 226], text: [153, 27, 27], border: [254, 202, 202] };
+  }
+  if (normalized.includes('aguardando') || normalized.includes('pendente')) {
+    return { bg: [254, 243, 199], text: [146, 64, 14], border: [253, 230, 138] };
+  }
+  return { bg: [244, 244, 245], text: [39, 39, 42], border: [228, 228, 231] };
+}
+
+export async function generateOrderPdf({ order, company, client, items = [], services = [] }: OrderPdfData): Promise<void> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const osCode = order.codigo_os || (order.id ? order.id.slice(0, 8) : 'OS-1');
-  const companyName = company?.name || 'TRUST CARE';
+  const companyName = company?.name || 'Trust Care';
+  const createdDate = order.created_at
+    ? new Date(order.created_at).toLocaleDateString('pt-BR')
+    : new Date().toLocaleDateString('pt-BR');
 
-  let y = 15;
+  const logoImage = await loadImageAsPngDataUrl(company?.logo_url);
 
-  // ── CABEÇALHO ──────────────────────────────────────────────────────────
-  doc.setFillColor(9, 9, 11); // #09090b
-  doc.rect(10, 10, 190, 24, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(16);
-  doc.setFont('helvetica', 'bold');
-  doc.text(companyName.toUpperCase(), 15, y + 5);
-
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(161, 161, 170);
-  doc.text('ASSISTÊNCIA TÉCNICA ESPECIALIZADA EM TI', 15, y + 11);
-
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(16, 185, 129); // emerald-500
-  doc.text(`ORDEM DE SERVIÇO #${osCode}`, 195, y + 5, { align: 'right' });
-
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(161, 161, 170);
-  const createdDate = order.created_at ? new Date(order.created_at).toLocaleDateString('pt-BR') : new Date().toLocaleDateString('pt-BR');
-  doc.text(`Emissão: ${createdDate}`, 195, y + 11, { align: 'right' });
-
-  y = 42;
-
-  // ── PROPRIETÁRIO & EQUIPAMENTO ──────────────────────────────────────────
-  doc.setFillColor(244, 244, 245);
-  doc.rect(10, y, 190, 26, 'F');
-  doc.setDrawColor(228, 228, 231);
-  doc.rect(10, y, 190, 26, 'S');
-
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(39, 39, 42);
-  doc.text('DADOS DO CLIENTE', 14, y + 6);
-  doc.text('DADOS DO EQUIPAMENTO', 105, y + 6);
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-  
-  const clientName = client?.name || 'Cliente';
-  const clientDoc = client?.document || '—';
-  const clientPhone = client?.phone || '—';
-  doc.text(`Nome: ${clientName}`, 14, y + 13);
-  doc.text(`CPF/CNPJ: ${clientDoc} | Tel: ${clientPhone}`, 14, y + 19);
-
-  const equipSpecs = order.equipment_details || 'Equipamento em análise';
-  doc.text(`Aparelho: ${equipSpecs}`, 105, y + 13);
-  doc.text(`Status: ${order.status || 'Em Análise'} | Prioridade: ${order.priority || 'Média'}`, 105, y + 19);
-
-  y += 32;
-
-  // ── DIAGNÓSTICO TÉCNICO & PROBLEMA ─────────────────────────────────────
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(9, 9, 11);
-  doc.text('PROBLEMA RELATADO & DIAGNÓSTICO TÉCNICO', 10, y);
-  
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(51, 65, 85);
-  
-  const stripHtml = (html: string) => {
-    if (!html) return '';
-    let text = String(html);
-    
-    // Desfaz o escape duplo se houver (ex: &amp;nbsp; -> &nbsp;)
-    text = text.replace(/&amp;/g, '&');
-    
-    // Decodifica entidades HTML que mascaram tags
-    text = text
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      // Substitui emojis de checklist
-      .replace(/✅/g, '[OK] ')
-      .replace(/❌/g, '[X] ')
-      .replace(/✔️/g, '[OK] ')
-      .replace(/✖️/g, '[X] ')
-      // Transforma quebras e listas
-      .replace(/<\/(p|div|h[1-6])>/gi, '\n')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<li>/gi, '• ')
-      .replace(/<\/li>/gi, '\n')
-      // Remove tags HTML remanescentes
-      .replace(/<[^>]*>?/gm, '')
-      // Remove Dingbats e Emojis 
-      .replace(/[\u2700-\u27BF]/g, '')
-      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
-      // Limpa espaços extras e linhas duplas
-      .replace(/\n\s*\n/g, '\n')
-      .trim();
-      
-    return text;
+  const ensureSpace = (neededMm: number, currentY: number): number => {
+    if (currentY + neededMm <= BOTTOM_LIMIT) return currentY;
+    doc.addPage();
+    doc.setFillColor(5, 150, 105);
+    doc.rect(0, 0, PAGE_WIDTH, 1.2, 'F');
+    return 14;
   };
 
-  // Limpa tags HTML do problema se houver
+  // ── FAIXA SUPERIOR DE ACENTO ───────────────────────────────────────────
+  doc.setFillColor(5, 150, 105); // #059669
+  doc.rect(0, 0, PAGE_WIDTH, 1.2, 'F');
+
+  let y = 11;
+
+  // ── CABEÇALHO EDITORIAL CLARO ──────────────────────────────────────────
+  let brandTextX = MARGIN_X;
+
+  if (logoImage) {
+    const maxW = 22;
+    const maxH = 16;
+    const ratio = Math.min(maxW / logoImage.width, maxH / logoImage.height);
+    const drawW = logoImage.width * ratio;
+    const drawH = logoImage.height * ratio;
+    const drawY = y + (maxH - drawH) / 2;
+    try {
+      doc.addImage(logoImage.dataUrl, 'PNG', MARGIN_X, drawY, drawW, drawH);
+      brandTextX = MARGIN_X + drawW + 4;
+    } catch {
+      brandTextX = MARGIN_X;
+    }
+  }
+
+  doc.setTextColor(9, 9, 11);
+  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.text(companyName, brandTextX, y + 4.5);
+
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(5, 150, 105);
+  doc.text('ASSISTÊNCIA TÉCNICA ESPECIALIZADA EM TI', brandTextX, y + 9);
+
+  const contactParts: string[] = [];
+  if (company?.phone) contactParts.push(`Tel: ${company.phone}`);
+  if (company?.whatsapp && company.whatsapp !== company.phone) contactParts.push(`WhatsApp: ${company.whatsapp}`);
+  const contactLine1 = contactParts.join('  •  ');
+  const contactLine2 = [company?.email ? `E-mail: ${company.email}` : '', formatCompanyAddress(company)]
+    .filter(Boolean)
+    .join('  •  ');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(82, 82, 91);
+  let headerLeftBottom = y + 12;
+  if (contactLine1) {
+    doc.text(contactLine1, brandTextX, y + 13.5);
+    headerLeftBottom = y + 15.5;
+  }
+  if (contactLine2) {
+    const wrappedContact2 = doc.splitTextToSize(contactLine2, 95);
+    doc.text(wrappedContact2, brandTextX, contactLine1 ? y + 17.5 : y + 13.5);
+    headerLeftBottom = (contactLine1 ? y + 17.5 : y + 13.5) + (wrappedContact2.length - 1) * 3.5;
+  }
+
+  // Bloco direito: Identificação da O.S.
+  const rightX = PAGE_WIDTH - MARGIN_X;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(113, 113, 122);
+  doc.text('ORDEM DE SERVIÇO', rightX, y + 3, { align: 'right' });
+
+  doc.setFontSize(14.5);
+  doc.setTextColor(9, 9, 11);
+  doc.text(`#${osCode}`, rightX, y + 8.5, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(82, 82, 91);
+  doc.text(`Emissão: ${createdDate}`, rightX, y + 13, { align: 'right' });
+
+  // Badge de Status
+  const statusLabel = (order.status || 'Em Análise').toUpperCase();
+  const statusColors = getStatusColors(statusLabel);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  const pillW = Math.max(doc.getTextWidth(statusLabel) + 7, 26);
+  const pillH = 5;
+  const pillX = rightX - pillW;
+  const pillY = y + 15.2;
+  doc.setFillColor(...statusColors.bg);
+  doc.setDrawColor(...statusColors.border);
+  doc.roundedRect(pillX, pillY, pillW, pillH, 2.5, 2.5, 'FD');
+  doc.setTextColor(...statusColors.text);
+  doc.text(statusLabel, pillX + pillW / 2, pillY + 3.5, { align: 'center' });
+
+  y = Math.max(headerLeftBottom, pillY + pillH) + 5;
+
+  // Divisor forte do cabeçalho
+  doc.setDrawColor(9, 9, 11);
+  doc.setLineWidth(0.5);
+  doc.line(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y);
+  doc.setLineWidth(0.2);
+
+  y += 6;
+
+  // ── GRADE CLIENTE & EQUIPAMENTO ────────────────────────────────────────
+  const clientName = client?.name || 'Cliente';
+  const clientDoc = client?.document && client.document !== '—' ? client.document : '';
+  const clientPhone = client?.phone && client.phone !== '—' ? client.phone : '';
+  const equipSpecs = order.equipment_details || 'Equipamento em análise';
+  const priorityLabel = order.priority || 'Média';
+
+  const leftRows: Array<[string, string]> = [['Nome', clientName]];
+  if (clientPhone) leftRows.push(['Telefone', clientPhone]);
+  if (clientDoc) leftRows.push(['CPF/CNPJ', clientDoc]);
+
+  const rightRows: Array<[string, string]> = [
+    ['Aparelho', equipSpecs],
+    ['Prioridade', priorityLabel],
+  ];
+
+  const maxRows = Math.max(leftRows.length, rightRows.length);
+  const boxHeight = 12 + maxRows * 5.2;
+
+  doc.setFillColor(250, 250, 250);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(MARGIN_X, y, CONTENT_WIDTH, boxHeight, 1.5, 1.5, 'FD');
+
+  const colLeftX = MARGIN_X + 4.5;
+  const colLeftRightEdge = MARGIN_X + CONTENT_WIDTH / 2 - 4;
+  const colRightX = MARGIN_X + CONTENT_WIDTH / 2 + 4;
+  const colRightEdge = PAGE_WIDTH - MARGIN_X - 4.5;
+
+  doc.setFontSize(7);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(113, 113, 122);
+  doc.text('DADOS DO CLIENTE', colLeftX, y + 5.5);
+  doc.text('DADOS DO EQUIPAMENTO', colRightX, y + 5.5);
+
+  doc.setDrawColor(228, 228, 231);
+  doc.line(colLeftX, y + 7.5, colLeftRightEdge, y + 7.5);
+  doc.line(colRightX, y + 7.5, colRightEdge, y + 7.5);
+
+  leftRows.forEach(([label, val], idx) => {
+    const rowY = y + 12.5 + idx * 5.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(113, 113, 122);
+    doc.text(label, colLeftX, rowY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(24, 24, 27);
+    doc.text(String(val), colLeftRightEdge, rowY, { align: 'right' });
+  });
+
+  rightRows.forEach(([label, val], idx) => {
+    const rowY = y + 12.5 + idx * 5.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(113, 113, 122);
+    doc.text(label, colRightX, rowY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(24, 24, 27);
+    const truncated = doc.splitTextToSize(String(val), 60)[0] || String(val);
+    doc.text(truncated, colRightEdge, rowY, { align: 'right' });
+  });
+
+  y += boxHeight + 7;
+
+  // ── PROBLEMA RELATADO & DIAGNÓSTICO ────────────────────────────────────
   const problemClean = stripHtml(order.reported_problem || 'Problema relatado pelo cliente.');
-  const problemLines = doc.splitTextToSize(problemClean, 190);
-  doc.text(problemLines, 10, y + 6);
-  y += 6 + (problemLines.length * 4);
+  const problemLines = doc.splitTextToSize(problemClean, CONTENT_WIDTH - 9);
+  const problemBoxH = Math.max(10, problemLines.length * 4.2 + 5);
+
+  y = ensureSpace(problemBoxH + 10, y);
+
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(9, 9, 11);
+  doc.text('PROBLEMA RELATADO & DIAGNÓSTICO TÉCNICO', MARGIN_X, y);
+  y += 3;
+
+  doc.setFillColor(248, 250, 252);
+  doc.rect(MARGIN_X, y, CONTENT_WIDTH, problemBoxH, 'F');
+  doc.setFillColor(5, 150, 105);
+  doc.rect(MARGIN_X, y, 0.9, problemBoxH, 'F');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(39, 39, 42);
+  doc.text(problemLines, MARGIN_X + 4.5, y + 5.2);
+  y += problemBoxH + 3;
 
   if (order.technical_report) {
-    doc.setFont('helvetica', 'bold');
-    doc.text('Parecer Técnico:', 10, y + 2);
-    doc.setFont('helvetica', 'normal');
     const reportClean = stripHtml(order.technical_report);
-    const reportLines = doc.splitTextToSize(reportClean, 190);
-    doc.text(reportLines, 10, y + 7);
-    y += 8 + (reportLines.length * 4);
+    const reportLines = doc.splitTextToSize(reportClean, CONTENT_WIDTH - 9);
+    const reportBoxH = Math.max(10, reportLines.length * 4.2 + 7);
+    y = ensureSpace(reportBoxH + 4, y);
+
+    doc.setFillColor(250, 250, 250);
+    doc.rect(MARGIN_X, y, CONTENT_WIDTH, reportBoxH, 'F');
+    doc.setFillColor(24, 24, 27);
+    doc.rect(MARGIN_X, y, 0.9, reportBoxH, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(82, 82, 91);
+    doc.text('PARECER TÉCNICO', MARGIN_X + 4.5, y + 4.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.3);
+    doc.setTextColor(39, 39, 42);
+    doc.text(reportLines, MARGIN_X + 4.5, y + 8.8);
+    y += reportBoxH + 3;
   }
 
   y += 4;
 
-  // ── PEÇAS E SERVIÇOS DETALHADOS ─────────────────────────────────────────
-  doc.setFillColor(9, 9, 11);
-  doc.rect(10, y, 190, 7, 'F');
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('DESCRIÇÃO DOS SERVIÇOS E PEÇAS APLICADAS', 14, y + 5);
-  doc.text('QTD', 140, y + 5, { align: 'center' });
-  doc.text('UNITÁRIO', 165, y + 5, { align: 'right' });
-  doc.text('SUBTOTAL', 195, y + 5, { align: 'right' });
+  // ── TABELA DE SERVIÇOS E PEÇAS ─────────────────────────────────────────
+  const drawTableHeader = (startY: number): number => {
+    doc.setFillColor(24, 24, 27);
+    doc.rect(MARGIN_X, startY, CONTENT_WIDTH, 7.5, 'F');
+    doc.setFontSize(7.2);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(255, 255, 255);
+    doc.text('DESCRIÇÃO DOS SERVIÇOS E PEÇAS APLICADAS', MARGIN_X + 3.5, startY + 5);
+    doc.text('QTD', MARGIN_X + 114, startY + 5, { align: 'center' });
+    doc.text('UNITÁRIO', MARGIN_X + 146, startY + 5, { align: 'right' });
+    doc.text('SUBTOTAL', PAGE_WIDTH - MARGIN_X - 3.5, startY + 5, { align: 'right' });
+    return startY + 7.5;
+  };
 
-  y += 7;
+  y = ensureSpace(18, y);
+  y = drawTableHeader(y);
 
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(51, 65, 85);
+  interface RowItem {
+    name: string;
+    tag?: string;
+    qty: number;
+    unit: number;
+    subtotal: number;
+  }
 
-  let hasItems = false;
+  const rows: RowItem[] = [];
 
   if (Number(order.service_value) > 0) {
-    hasItems = true;
-    doc.text('Mão de obra e serviços técnicos gerais', 14, y + 5);
-    doc.text('1', 140, y + 5, { align: 'center' });
-    doc.text(`R$ ${Number(order.service_value).toFixed(2)}`, 165, y + 5, { align: 'right' });
-    doc.text(`R$ ${Number(order.service_value).toFixed(2)}`, 195, y + 5, { align: 'right' });
-    y += 7;
+    const val = Number(order.service_value);
+    rows.push({
+      name: 'Mão de obra e serviços técnicos gerais',
+      tag: 'SERVIÇO',
+      qty: 1,
+      unit: val,
+      subtotal: val,
+    });
   }
 
   services.forEach((serv) => {
-    hasItems = true;
     const name = serv.services?.nome || serv.name || 'Serviço do catálogo';
-    const qty = serv.quantidade || serv.quantity || 1;
+    const qty = Number(serv.quantidade || serv.quantity || 1);
     const price = Number(serv.preco_unitario || serv.unit_price || 0);
-    const subtotal = qty * price;
-
-    doc.text(name, 14, y + 5);
-    doc.text(String(qty), 140, y + 5, { align: 'center' });
-    doc.text(`R$ ${price.toFixed(2)}`, 165, y + 5, { align: 'right' });
-    doc.text(`R$ ${subtotal.toFixed(2)}`, 195, y + 5, { align: 'right' });
-    y += 7;
+    rows.push({ name, tag: 'SERVIÇO', qty, unit: price, subtotal: qty * price });
   });
 
   items.forEach((item) => {
-    hasItems = true;
     const name = item.products_inventory?.nome || item.name || 'Peça em estoque';
-    const qty = item.quantity || 1;
+    const qty = Number(item.quantity || 1);
     const price = Number(item.unit_price || 0);
-    const subtotal = qty * price;
-
-    doc.text(name, 14, y + 5);
-    doc.text(String(qty), 140, y + 5, { align: 'center' });
-    doc.text(`R$ ${price.toFixed(2)}`, 165, y + 5, { align: 'right' });
-    doc.text(`R$ ${subtotal.toFixed(2)}`, 195, y + 5, { align: 'right' });
-    y += 7;
+    rows.push({ name, tag: 'PEÇA', qty, unit: price, subtotal: qty * price });
   });
 
-  if (!hasItems) {
-    doc.text('Nenhum item ou serviço discriminado até o momento.', 14, y + 5);
-    y += 7;
+  if (rows.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(113, 113, 122);
+    doc.text('Nenhum item ou serviço discriminado até o momento.', MARGIN_X + 3.5, y + 6);
+    y += 9;
+  } else {
+    rows.forEach((row, idx) => {
+      if (y + 8.5 > BOTTOM_LIMIT) {
+        doc.addPage();
+        doc.setFillColor(5, 150, 105);
+        doc.rect(0, 0, PAGE_WIDTH, 1.2, 'F');
+        y = drawTableHeader(14);
+      }
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 250, 250);
+        doc.rect(MARGIN_X, y, CONTENT_WIDTH, 8.2, 'F');
+      }
+
+      doc.setDrawColor(228, 228, 231);
+      doc.line(MARGIN_X, y + 8.2, PAGE_WIDTH - MARGIN_X, y + 8.2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(39, 39, 42);
+      const maxNameW = 94;
+      const nameStr = doc.splitTextToSize(row.name, maxNameW)[0] || row.name;
+      doc.text(nameStr, MARGIN_X + 3.5, y + 5.4);
+
+      if (row.tag) {
+        const textW = doc.getTextWidth(nameStr);
+        if (textW + 16 < maxNameW + 8) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6);
+          const tagW = doc.getTextWidth(row.tag) + 3.5;
+          const tagX = MARGIN_X + 3.5 + textW + 2.5;
+          doc.setFillColor(244, 244, 245);
+          doc.setDrawColor(228, 228, 231);
+          doc.roundedRect(tagX, y + 2.5, tagW, 3.8, 0.8, 0.8, 'FD');
+          doc.setTextColor(82, 82, 91);
+          doc.text(row.tag, tagX + tagW / 2, y + 5.1, { align: 'center' });
+        }
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(82, 82, 91);
+      doc.text(String(row.qty), MARGIN_X + 114, y + 5.4, { align: 'center' });
+
+      doc.setTextColor(39, 39, 42);
+      doc.text(formatBRL(row.unit), MARGIN_X + 146, y + 5.4, { align: 'right' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(9, 9, 11);
+      doc.text(formatBRL(row.subtotal), PAGE_WIDTH - MARGIN_X - 3.5, y + 5.4, { align: 'right' });
+
+      y += 8.2;
+    });
   }
 
   y += 4;
 
   // ── RESUMO FINANCEIRO ──────────────────────────────────────────────────
-  doc.setFillColor(244, 244, 245);
-  doc.rect(120, y, 80, 20, 'F');
-  doc.setDrawColor(228, 228, 231);
-  doc.rect(120, y, 80, 20, 'S');
-
-  const subtotal = Number(order.subtotal_value || order.total_value || 0);
+  const computedSubtotal = rows.reduce((acc, r) => acc + r.subtotal, 0);
   const discount = Number(order.discount || 0);
-  const total = Number(order.total_value || 0);
+  const hasOrderTotal = order.total_value !== undefined && order.total_value !== null && Number.isFinite(Number(order.total_value));
+  const subtotal = Number(order.subtotal_value || (computedSubtotal > 0 ? computedSubtotal : order.total_value) || 0);
+  const total = hasOrderTotal ? Number(order.total_value) : Math.max(0, subtotal - discount);
 
-  doc.setFontSize(8);
+  const summaryH = discount > 0 ? 22 : 17;
+  y = ensureSpace(summaryH + 6, y);
+
+  const summaryW = 74;
+  const summaryX = PAGE_WIDTH - MARGIN_X - summaryW;
+
+  doc.setFillColor(250, 250, 250);
+  doc.setDrawColor(228, 228, 231);
+  doc.rect(summaryX, y, summaryW, summaryH, 'FD');
+  doc.setFillColor(9, 9, 11);
+  doc.rect(summaryX, y, summaryW, 0.7, 'F');
+
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Subtotal: R$ ${subtotal.toFixed(2)}`, 195, y + 5, { align: 'right' });
+  doc.setFontSize(8);
+  doc.setTextColor(82, 82, 91);
+  doc.text('Subtotal', summaryX + 4, y + 5.5);
+  doc.text(formatBRL(subtotal), PAGE_WIDTH - MARGIN_X - 4, y + 5.5, { align: 'right' });
+
+  let totalLineY = y + 12.8;
   if (discount > 0) {
-    doc.text(`Desconto: - R$ ${discount.toFixed(2)}`, 195, y + 10, { align: 'right' });
+    doc.text('Desconto', summaryX + 4, y + 10.5);
+    doc.setTextColor(185, 28, 28);
+    doc.text(`- ${formatBRL(discount)}`, PAGE_WIDTH - MARGIN_X - 4, y + 10.5, { align: 'right' });
+    totalLineY = y + 17.8;
   }
 
+  doc.setDrawColor(228, 228, 231);
+  doc.line(summaryX + 4, totalLineY - 4.2, PAGE_WIDTH - MARGIN_X - 4, totalLineY - 4.2);
+
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(16, 185, 129);
-  doc.text(`VALOR TOTAL: R$ ${total.toFixed(2)}`, 195, y + 16, { align: 'right' });
+  doc.setTextColor(5, 150, 105);
+  doc.text('VALOR TOTAL', summaryX + 4, totalLineY);
+  doc.text(formatBRL(total), PAGE_WIDTH - MARGIN_X - 4, totalLineY, { align: 'right' });
 
-  y += 26;
+  y += summaryH + 8;
 
-  // ── TERMOS DE GARANTIA E ASSINATURA ────────────────────────────────────
-  doc.setFontSize(7.5);
+  // ── TERMO DE GARANTIA & ASSINATURAS (ANCORADO NA BASE) ────────────────
+  const bottomBlockHeight = 46;
+  if (y + bottomBlockHeight > BOTTOM_LIMIT) {
+    doc.addPage();
+    doc.setFillColor(5, 150, 105);
+    doc.rect(0, 0, PAGE_WIDTH, 1.2, 'F');
+    y = 224;
+  } else {
+    y = Math.max(y, 224);
+  }
+
+  doc.setDrawColor(228, 228, 231);
+  doc.line(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y);
+  y += 5;
+
+  doc.setFontSize(7);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(71, 85, 105);
-  doc.text('TERMO DE GARANTIA E CONDIÇÕES DE SERVIÇO (LEI Nº 8.078/90 - CDC)', 10, y);
-  
+  doc.setTextColor(63, 63, 70);
+  doc.text('TERMO DE GARANTIA E CONDIÇÕES DE SERVIÇO (LEI Nº 8.078/90 - CDC)', MARGIN_X, y);
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  const termsText = '1. Os serviços prestados e peças substituídas contam com garantia de 90 (noventa) dias a partir da data de retirada/conclusão.\n2. A garantia perde a validade em caso de selo violado, quedas, contato com líquidos ou intervenção por técnicos não autorizados.\n3. Aparelhos não retirados em até 90 dias após notificação estarão sujeitos a cobrança de taxa diária de permanência.';
-  doc.text(doc.splitTextToSize(termsText, 190), 10, y + 4);
+  doc.setFontSize(6.8);
+  doc.setTextColor(82, 82, 91);
+  const termsText =
+    '1. Os serviços prestados e peças substituídas contam com garantia de 90 (noventa) dias a partir da data de retirada/conclusão.\n' +
+    '2. A garantia perde a validade em caso de selo violado, quedas, contato com líquidos ou intervenção por técnicos não autorizados.\n' +
+    '3. Aparelhos não retirados em até 90 dias após notificação estarão sujeitos a cobrança de taxa diária de permanência.';
+  doc.text(doc.splitTextToSize(termsText, CONTENT_WIDTH), MARGIN_X, y + 4);
 
   y += 22;
 
-  // Assinatura
   if (order.client_signature) {
     try {
-      doc.addImage(order.client_signature, 'PNG', 120, y - 10, 60, 18);
+      doc.addImage(order.client_signature, 'PNG', 120, y - 6, 60, 16);
     } catch (_) {}
     doc.setFontSize(8);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(39, 39, 42);
-    doc.text(`Assinado por: ${order.client_signature_name || clientName}`, 150, y + 10, { align: 'center' });
+    doc.text(`Assinado por: ${order.client_signature_name || clientName}`, 150, y + 12, { align: 'center' });
     doc.setFontSize(7);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Aceite Digital em ${order.client_signature_at ? new Date(order.client_signature_at).toLocaleString('pt-BR') : '—'}`, 150, y + 14, { align: 'center' });
+    doc.setTextColor(82, 82, 91);
+    doc.text(
+      `Aceite Digital em ${order.client_signature_at ? new Date(order.client_signature_at).toLocaleString('pt-BR') : '—'}`,
+      150,
+      y + 16,
+      { align: 'center' }
+    );
   } else {
     doc.setDrawColor(161, 161, 170);
-    doc.line(30, y + 10, 90, y + 10);
-    doc.line(120, y + 10, 180, y + 10);
+    doc.line(MARGIN_X + 10, y + 10, MARGIN_X + 76, y + 10);
+    doc.line(PAGE_WIDTH - MARGIN_X - 76, y + 10, PAGE_WIDTH - MARGIN_X - 10, y + 10);
 
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text('Assinatura do Técnico Responsável', 60, y + 14, { align: 'center' });
-    doc.text('Assinatura do Cliente / Proprietário', 150, y + 14, { align: 'center' });
+    doc.setTextColor(82, 82, 91);
+    doc.text('Assinatura do Técnico Responsável', MARGIN_X + 43, y + 14.5, { align: 'center' });
+    doc.text('Assinatura do Cliente / Proprietário', PAGE_WIDTH - MARGIN_X - 43, y + 14.5, { align: 'center' });
   }
 
-  const filename = `Ordem_de_Servico_#OS-${osCode}.pdf`;
-  doc.save(filename);
+  // ── RODAPÉ INSTITUCIONAL EM TODAS AS PÁGINAS ───────────────────────────
+  const totalPages = typeof (doc as any).getNumberOfPages === 'function' ? (doc as any).getNumberOfPages() : 1;
+  for (let p = 1; p <= totalPages; p++) {
+    if (typeof (doc as any).setPage === 'function' && totalPages > 1) {
+      (doc as any).setPage(p);
+    }
+    doc.setDrawColor(244, 244, 245);
+    doc.line(MARGIN_X, PAGE_HEIGHT - 14, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 14);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(161, 161, 170);
+    doc.text(`${companyName}  •  Documento de Ordem de Serviço`, MARGIN_X, PAGE_HEIGHT - 9.5);
+    doc.text(`Página ${p} de ${totalPages}`, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 9.5, { align: 'right' });
+  }
+
+  doc.save(`OS_${osCode}_${clientName.replace(/\s+/g, '_')}.pdf`);
 }

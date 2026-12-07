@@ -89,14 +89,18 @@ export function OrderHeader({
   const toast = useToast();
   const osCode = order?.codigo_os || order?.id?.slice(0, 8);
 
-  const handleDownloadPdf = () => {
-    generateOrderPdf({
-      order,
-      company,
-      client,
-      items: selectedProducts,
-      services: selectedServices,
-    });
+  const handleDownloadPdf = async () => {
+    try {
+      await generateOrderPdf({
+        order,
+        company,
+        client,
+        items: selectedProducts,
+        services: selectedServices,
+      });
+    } catch {
+      toast.error('Erro ao gerar o PDF da Ordem de Serviço.');
+    }
   };
 
   return (
