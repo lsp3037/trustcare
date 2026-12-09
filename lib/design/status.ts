@@ -12,6 +12,7 @@
 
 export type StatusTone =
   | 'aguardando'
+  | 'agendado'
   | 'analise'
   | 'aprovacao'
   | 'aprovado'
@@ -25,6 +26,7 @@ export type StatusTone =
 /** Classes Tailwind por tom. Referenciam os tokens, não valores literais. */
 const TONE_CLASSES: Record<StatusTone, string> = {
   aguardando: 'bg-status-aguardando/10 text-status-aguardando border-status-aguardando/25',
+  agendado: 'bg-status-agendado/10 text-status-agendado border-status-agendado/25',
   analise: 'bg-status-analise/10 text-status-analise border-status-analise/25',
   aprovacao: 'bg-status-aprovacao/10 text-status-aprovacao border-status-aprovacao/25',
   aprovado: 'bg-status-aprovado/10 text-status-aprovado border-status-aprovado/25',
@@ -38,6 +40,7 @@ const TONE_CLASSES: Record<StatusTone, string> = {
 
 const TONE_DOT: Record<StatusTone, string> = {
   aguardando: 'bg-status-aguardando',
+  agendado: 'bg-status-agendado',
   analise: 'bg-status-analise',
   aprovacao: 'bg-status-aprovacao',
   aprovado: 'bg-status-aprovado',
@@ -72,6 +75,7 @@ export const STATUS: Record<string, StatusEntry> = {
   // ── Ciclo da OS ──
   'Aguardando Equipamento': { label: 'Aguardando Equipamento', tone: 'aguardando', desc: 'Aparelho ainda não entregue pelo cliente' },
   'Aguardando Aparelho': { label: 'Aguardando Aparelho', tone: 'aguardando', desc: 'Aparelho ainda não entregue pelo cliente' },
+  'Serviço Agendado': { label: 'Serviço Agendado', tone: 'agendado', desc: 'Atendimento ou recebimento com data e horário agendados' },
   'Em Análise': { label: 'Em Análise', tone: 'analise', desc: 'Aparelho recebido para diagnóstico' },
   'Aguardando Aprovação': { label: 'Aguardando Aprovação', tone: 'aprovacao', desc: 'Orçamento gerado, aguardando aprovação' },
   'Aprovado': { label: 'Aprovado', tone: 'aprovado', desc: 'Orçamento aprovado, aguardando execução' },
@@ -102,6 +106,7 @@ export const LEAD_STATUS_FLOW = [
 
 export const OS_STATUS_FLOW = [
   'Aguardando Equipamento',
+  'Serviço Agendado',
   'Em Análise',
   'Aguardando Aprovação',
   'Aprovado',
@@ -112,6 +117,25 @@ export const OS_STATUS_FLOW = [
   'Finalizado',
   'Cancelado',
 ] as const;
+
+export const TERMINAL_OS_STATUSES = ['Finalizado', 'Cancelado'] as const;
+
+/**
+ * Espelha a matriz `public.order_status_transitions` do banco:
+ * - Etapas ativas permitem avançar, retroceder ou finalizar/cancelar direto.
+ * - Etapas terminais (`Finalizado` / `Cancelado`) exigem papel `admin` para reabertura.
+ */
+export function canTransitionOrderStatus(
+  fromStatus: string | null | undefined,
+  toStatus: string,
+  isAdmin: boolean,
+): boolean {
+  if (!fromStatus || fromStatus === toStatus) return false;
+  if (!(OS_STATUS_FLOW as readonly string[]).includes(toStatus)) return false;
+  const isTerminalOrigin = (TERMINAL_OS_STATUSES as readonly string[]).includes(fromStatus);
+  if (isTerminalOrigin && !isAdmin) return false;
+  return true;
+}
 
 const FALLBACK: StatusEntry = { label: 'Desconhecido', tone: 'aguardando', desc: '' };
 

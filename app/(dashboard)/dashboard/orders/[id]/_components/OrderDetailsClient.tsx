@@ -1,5 +1,5 @@
 'use client';
-import { CheckCircle2, AlertTriangle, FileText, ChevronDown, Check } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, FileText, ChevronDown, Check, CalendarClock } from 'lucide-react';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -17,8 +17,27 @@ import {
 } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
 import { useCompany } from '@/lib/context/CompanyContext';
+import { useUser } from '@/lib/context/UserContext';
 import { cn } from '@/lib/utils';
-import { toLocalYMD } from '@/lib/utils/dates';
+import {
+  toLocalYMD,
+  toLocalDateTimeInput,
+  toBrazilianDateTime,
+  localDateTimeInputToIso,
+} from '@/lib/utils/dates';
+
+const SCHEDULE_SHORTCUTS = [
+  { label: 'Amanhã 09:00', daysOffset: 1, hours: 9, minutes: 0 },
+  { label: 'Amanhã 14:00', daysOffset: 1, hours: 14, minutes: 0 },
+  { label: '+2 dias 10:00', daysOffset: 2, hours: 10, minutes: 0 },
+] as const;
+
+function buildQuickScheduleInput(daysOffset: number, hours: number, minutes: number): string {
+  const target = new Date();
+  target.setDate(target.getDate() + daysOffset);
+  target.setHours(hours, minutes, 0, 0);
+  return toLocalDateTimeInput(target);
+}
 
 /** Formas de pagamento — estava duplicado nos dois seletores deste arquivo. */
 const PAYMENT_METHODS = [
@@ -32,7 +51,7 @@ const PAYMENT_METHODS = [
 ] as const;
 
 import { OrderChecklist, ChecklistTemplateItem } from './types';
-import { OS_STATUS_FLOW, defaultChecklist } from './constants';
+import { OS_STATUS_FLOW, canTransitionOrderStatus, defaultChecklist } from './constants';
 
 import { OrderHeader } from './OrderHeader';
 import { ClientInfoCard } from './ClientInfoCard';
@@ -58,6 +77,7 @@ export function OrderDetailsClient({
 }: any) {
   const router = useRouter();
   const { company, isReadOnly } = useCompany();
+  const { isAdmin } = useUser();
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -70,6 +90,10 @@ export function OrderDetailsClient({
   const [status, setStatus] = useState(order?.status || 'Em Análise');
   const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const [scheduledAt, setScheduledAt] = useState<string>(() => toLocalDateTimeInput(order?.scheduled_at));
+  const [pendingScheduleMode, setPendingScheduleMode] = useState(false);
+  const [scheduleInputError, setScheduleInputError] = useState<string | null>(null);
   
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentDate, setPaymentDate] = useState<string>(
@@ -173,6 +197,9 @@ export function OrderDetailsClient({
     setPriority(baseline.priority);
     setTechnicianId(baseline.technicianId);
     setDeliveryPrediction(baseline.deliveryPrediction);
+    setScheduledAt(toLocalDateTimeInput(order?.scheduled_at));
+    setPendingScheduleMode(false);
+    setScheduleInputError(null);
     setServiceValue(baseline.serviceValue);
     setDiscount(baseline.discount);
     setPago(baseline.pago);
@@ -536,6 +563,53 @@ export function OrderDetailsClient({
     }
   };
 
+  const buildSavePayloads = (statusValue: string) => {
+    const itemsPayload = selectedProducts.map((p) => ({
+      product_id: p.product_id || null,
+      custom_name: p.custom_name || (!p.product_id ? p.name : null),
+      quantity: p.quantity,
+      unit_price: p.unit_price,
+      unit_cost: p.unit_cost || 0,
+      part_status: p.part_status || (p.product_id ? 'em_estoque' : 'pendente'),
+      supplier_link: p.supplier_link || null,
+      tracking_code: p.tracking_code || null,
+      actual_cost: p.actual_cost || null,
+    }));
+
+    const servicesPayload = selectedServices.map((s) => ({
+      service_id: s.service_id,
+      quantidade: s.quantity,
+      preco_unitario: s.unit_price,
+    }));
+
+    const orderPayload = {
+      id,
+      client_id: order?.client_id || client?.id,
+      equipment_id: order?.equipment_id || null,
+      equipment_details: order?.equipment_details || '',
+      reported_problem: reportedProblem,
+      technical_report: technicalReport || null,
+      status: statusValue,
+      priority,
+      technician_id: technicianId || null,
+      delivery_prediction: deliveryPrediction || null,
+      ...(statusValue === 'Serviço Agendado'
+        ? { scheduled_at: localDateTimeInputToIso(scheduledAt) }
+        : {}),
+      service_value: parseFloat(serviceValue) || 0,
+      discount: parseFloat(discount) || 0,
+      pago,
+      payment_status: pago ? 'pago' : 'pendente',
+      payment_method: pago ? paymentMethod : null,
+      payment_date: pago ? toLocalYMD(paymentDate) : null,
+      media: mediaFiles.map((m) => ({ name: m.name, url: m.persistentUrl || m.url, type: m.type, category: m.category || 'service' })),
+      entry_checklist: entryChecklist,
+      exit_checklist: exitChecklist,
+    };
+
+    return { orderPayload, itemsPayload, servicesPayload };
+  };
+
   const handleSaveChanges = async () => {
     if (isReadOnly) {
       setErrorMsg('A conta está em modo apenas-leitura devido a atraso no pagamento. Não é possível salvar alterações da OS.');
@@ -545,46 +619,9 @@ export function OrderDetailsClient({
     setErrorMsg('');
     setSuccessMsg('');
     const savedSnapshot = takeSnapshot();
+    const persistedStatus = order?.status || status;
     try {
-      const itemsPayload = selectedProducts.map((p) => ({
-        product_id: p.product_id || null,
-        custom_name: p.custom_name || (!p.product_id ? p.name : null),
-        quantity: p.quantity,
-        unit_price: p.unit_price,
-        unit_cost: p.unit_cost || 0,
-        part_status: p.part_status || (p.product_id ? 'em_estoque' : 'pendente'),
-        supplier_link: p.supplier_link || null,
-        tracking_code: p.tracking_code || null,
-        actual_cost: p.actual_cost || null,
-      }));
-
-      const servicesPayload = selectedServices.map((s) => ({
-        service_id: s.service_id,
-        quantidade: s.quantity,
-        preco_unitario: s.unit_price,
-      }));
-
-      const orderPayload = {
-        id,
-        client_id: order?.client_id || client?.id,
-        equipment_id: order?.equipment_id || null,
-        equipment_details: order?.equipment_details || '',
-        reported_problem: reportedProblem,
-        technical_report: technicalReport || null,
-        status,
-        priority,
-        technician_id: technicianId || null,
-        delivery_prediction: deliveryPrediction || null,
-        service_value: parseFloat(serviceValue) || 0,
-        discount: parseFloat(discount) || 0,
-        pago,
-        payment_status: pago ? 'pago' : 'pendente',
-        payment_method: pago ? paymentMethod : null,
-        payment_date: pago ? toLocalYMD(paymentDate) : null,
-        media: mediaFiles.map((m) => ({ name: m.name, url: m.persistentUrl || m.url, type: m.type, category: m.category || 'service' })),
-        entry_checklist: entryChecklist,
-        exit_checklist: exitChecklist,
-      };
+      const { orderPayload, itemsPayload, servicesPayload } = buildSavePayloads(persistedStatus);
 
       const { data: updatedOs, error: rpcErr } = await supabase.rpc('save_order', {
         order_data: orderPayload,
@@ -597,11 +634,7 @@ export function OrderDetailsClient({
         throw new Error('As alterações não foram salvas. Verifique as permissões da sua conta.');
       }
 
-      const statusChanged = order && order.status !== status;
-      if (statusChanged) {
-        await triggerWebhook(status);
-      }
-      
+      setOrder((prev: any) => prev ? { ...prev, ...updatedOs } : updatedOs);
       setBaseline(savedSnapshot);
       setSavedAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
       toast.success('Ordem de Serviço salva');
@@ -651,12 +684,34 @@ export function OrderDetailsClient({
   };
 
   const handleStatusChange = async (newStatus: string) => {
+    const previousStatus = order?.status || status;
+    if (newStatus === previousStatus) return;
+
+    if (isReadOnly) {
+      setErrorMsg('A conta está em modo apenas-leitura devido a atraso no pagamento. Alterações de status não são permitidas.');
+      return;
+    }
+
+    if (newStatus === 'Serviço Agendado') {
+      setErrorMsg('');
+      setScheduleInputError(null);
+      setIsStatusDropdownOpen(false);
+      setPendingScheduleMode(true);
+      return;
+    }
+
+    setPendingScheduleMode(false);
+    setScheduleInputError(null);
+
     if (newStatus === 'Finalizado') {
+      setErrorMsg('');
       setPendingStatusUpdate(newStatus);
       setIsPaymentModalOpen(true);
       return;
     }
-    setStatus(newStatus);
+
+    setErrorMsg('');
+    setSuccessMsg('');
     setUpdatingStatus(true);
     try {
       const { data: updatedSt, error: updateErr } = await supabase.rpc('change_order_status', {
@@ -667,6 +722,7 @@ export function OrderDetailsClient({
       if (!updatedSt) {
         throw new Error('Status não alterado. Verifique as permissões da sua conta.');
       }
+      setStatus(newStatus);
       setOrder((prev: any) => prev ? { ...prev, status: newStatus } : null);
       if (newStatus === 'Cancelado') {
         setSelectedProducts([]);
@@ -674,20 +730,111 @@ export function OrderDetailsClient({
       }
       setSuccessMsg('Status atualizado em tempo real!');
       setTimeout(() => setSuccessMsg(''), 3000);
-      
+      router.refresh();
+
       await triggerWebhook(newStatus);
     } catch (err: any) {
+      setStatus(previousStatus);
       setErrorMsg(`Erro ao atualizar status: ${err.message}`);
     } finally {
       setUpdatingStatus(false);
     }
   };
 
-  const handleConfirmPaymentAndStatus = async () => {
-    setIsPaymentModalOpen(false);
-    setStatus(pendingStatusUpdate);
+  const handleCancelSchedule = () => {
+    setPendingScheduleMode(false);
+    setScheduleInputError(null);
+    setScheduledAt(toLocalDateTimeInput(order?.scheduled_at));
+  };
+
+  const handleConfirmSchedule = async () => {
+    if (isReadOnly) {
+      setErrorMsg('A conta está em modo apenas-leitura devido a atraso no pagamento. Alterações de agendamento não são permitidas.');
+      return;
+    }
+
+    const iso = localDateTimeInputToIso(scheduledAt);
+    if (!scheduledAt.trim() || !iso) {
+      setScheduleInputError('Informe a data e o horário do agendamento para confirmar.');
+      return;
+    }
+
+    const previousStatus = order?.status || status;
+    const isRescheduling = previousStatus === 'Serviço Agendado';
+
+    setScheduleInputError(null);
+    setErrorMsg('');
+    setSuccessMsg('');
     setUpdatingStatus(true);
     try {
+      const { data: updatedSt, error: updateErr } = await supabase.rpc('change_order_status', {
+        order_id: id,
+        new_status: 'Serviço Agendado',
+        scheduled_at: iso,
+      });
+      if (updateErr) throw updateErr;
+      if (!updatedSt) {
+        throw new Error('Agendamento não salvo. Verifique as permissões da sua conta.');
+      }
+
+      const persistedScheduledAt = updatedSt.scheduled_at ?? iso;
+      const normalizedLocal = toLocalDateTimeInput(persistedScheduledAt);
+
+      setStatus('Serviço Agendado');
+      setScheduledAt(normalizedLocal);
+      setPendingScheduleMode(false);
+      setOrder((prev: any) => (
+        prev
+          ? { ...prev, status: 'Serviço Agendado', scheduled_at: persistedScheduledAt }
+          : updatedSt
+      ));
+
+      if (isRescheduling) {
+        toast.success('Agendamento atualizado com sucesso!');
+      } else {
+        toast.success('Serviço agendado com sucesso!');
+        setSuccessMsg('Status atualizado em tempo real!');
+        setTimeout(() => setSuccessMsg(''), 3000);
+      }
+
+      router.refresh();
+
+      if (!isRescheduling) {
+        await triggerWebhook('Serviço Agendado');
+      }
+    } catch (err: any) {
+      setErrorMsg(`Erro ao confirmar agendamento: ${err.message}`);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleConfirmPaymentAndStatus = async () => {
+    const previousStatus = order?.status || status;
+    setIsPaymentModalOpen(false);
+    setErrorMsg('');
+    setSuccessMsg('');
+    setUpdatingStatus(true);
+    try {
+      // Se houver edições pendentes (laudo, peças, mão de obra), persiste antes de finalizar
+      if (dirty) {
+        const savedSnapshot = takeSnapshot();
+        const { orderPayload, itemsPayload, servicesPayload } = buildSavePayloads(previousStatus);
+        const { data: savedBeforeFinalize, error: saveErr } = await supabase.rpc('save_order', {
+          order_data: orderPayload,
+          items_data: itemsPayload,
+          services_data: servicesPayload,
+        });
+        if (saveErr) throw saveErr;
+        if (!savedBeforeFinalize) {
+          throw new Error('Não foi possível salvar os itens/laudo pendentes antes de finalizar.');
+        }
+        setOrder((prev: any) => prev ? { ...prev, ...savedBeforeFinalize } : savedBeforeFinalize);
+        setBaseline(savedSnapshot);
+        setSavedAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      }
+
+      const normalizedPaymentDate = toLocalYMD(paymentDate);
       const { data: updatedPay, error: updateErr } = await supabase.rpc('change_order_status', {
         order_id: id,
         new_status: pendingStatusUpdate,
@@ -695,20 +842,23 @@ export function OrderDetailsClient({
           pago: true,
           payment_status: 'pago',
           payment_method: paymentMethod,
-          payment_date: toLocalYMD(paymentDate),
+          payment_date: normalizedPaymentDate,
         },
       });
       if (updateErr) throw updateErr;
       if (!updatedPay) {
         throw new Error('Atualização não concluída. Verifique as permissões da sua conta.');
       }
+      setStatus(pendingStatusUpdate);
       setPago(true);
-      setBaseline((b) => ({ ...b, pago: true, paymentMethod, paymentDate }));
-      setOrder((prev: any) => prev ? { ...prev, status: pendingStatusUpdate, payment_date: paymentDate, payment_method: paymentMethod, pago: true } : null);
+      setBaseline((b) => ({ ...b, pago: true, paymentMethod, paymentDate: normalizedPaymentDate }));
+      setOrder((prev: any) => prev ? { ...prev, status: pendingStatusUpdate, payment_date: normalizedPaymentDate, payment_method: paymentMethod, pago: true } : null);
       setSuccessMsg('Status e fluxo de caixa atualizados em tempo real!');
-      
+      router.refresh();
+
       await triggerWebhook(pendingStatusUpdate);
     } catch (err: any) {
+      setStatus(previousStatus);
       setErrorMsg(`Erro ao atualizar caixa: ${err.message}`);
     } finally {
       setUpdatingStatus(false);
@@ -726,6 +876,7 @@ export function OrderDetailsClient({
           selectedServices={selectedServices}
           status={status}
           priority={priority}
+          scheduledAt={status === 'Serviço Agendado' ? localDateTimeInputToIso(scheduledAt) : null}
           onDelete={handleDeleteOrder}
         />
 
@@ -803,23 +954,36 @@ export function OrderDetailsClient({
                         onClick={() => setIsStatusDropdownOpen(false)}
                       />
                       <div className="absolute left-0 right-0 top-full mt-1.5 bg-surface-overlay border border-border shadow-2xl z-20 p-1 max-h-[300px] overflow-y-auto">
-                        {OS_STATUS_FLOW.map((statusKey) => (
-                          <button
-                            key={statusKey}
-                            type="button"
-                            aria-current={status === statusKey || undefined}
-                            onClick={() => { handleStatusChange(statusKey); setIsStatusDropdownOpen(false); }}
-                            className={cn(
-                              'w-full text-left py-2 px-3 flex items-center justify-between gap-2 text-small transition-colors cursor-pointer',
-                              status === statusKey
-                                ? 'bg-surface-sunken text-text font-semibold'
-                                : 'text-text-muted hover:bg-surface-sunken hover:text-text',
-                            )}
-                          >
-                            <span>{statusKey}</span>
-                            {status === statusKey && <Check className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden />}
-                          </button>
-                        ))}
+                        {OS_STATUS_FLOW.map((statusKey) => {
+                          const isCurrent = status === statusKey;
+                          const lockedByRole = !isCurrent && !canTransitionOrderStatus(status, statusKey, isAdmin);
+                          return (
+                            <button
+                              key={statusKey}
+                              type="button"
+                              disabled={lockedByRole}
+                              title={lockedByRole ? 'Apenas administradores podem reabrir uma O.S. finalizada ou cancelada' : undefined}
+                              aria-current={isCurrent || undefined}
+                              onClick={() => {
+                                if (lockedByRole) return;
+                                handleStatusChange(statusKey);
+                                setIsStatusDropdownOpen(false);
+                              }}
+                              className={cn(
+                                'w-full text-left py-2 px-3 flex items-center justify-between gap-2 text-small transition-colors',
+                                lockedByRole
+                                  ? 'text-text-subtle opacity-50 cursor-not-allowed'
+                                  : 'cursor-pointer',
+                                isCurrent
+                                  ? 'bg-surface-sunken text-text font-semibold'
+                                  : !lockedByRole && 'text-text-muted hover:bg-surface-sunken hover:text-text',
+                              )}
+                            >
+                              <span>{statusKey}</span>
+                              {isCurrent && <Check className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden />}
+                            </button>
+                          );
+                        })}
                       </div>
                     </>
                   )}
@@ -843,6 +1007,115 @@ export function OrderDetailsClient({
                   className="font-mono"
                 />
               </div>
+
+              {pendingScheduleMode ? (
+                <div className="bg-status-agendado/10 border border-status-agendado/30 rounded-2xl p-4 sm:p-5 space-y-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <CalendarClock className="w-4 h-4 text-status-agendado shrink-0" aria-hidden />
+                      <h3 className="text-small font-semibold text-text">
+                        Definir Data e Hora do Agendamento
+                      </h3>
+                      <span className="text-caption font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-status-agendado/15 text-status-agendado border border-status-agendado/30">
+                        Obrigatório
+                      </span>
+                    </div>
+                    <p className="text-caption text-text-muted">
+                      Informe quando o serviço ou recebimento está agendado para confirmar a mudança de status.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                    <Input
+                      label="Data do Agendamento"
+                      required
+                      type="datetime-local"
+                      value={scheduledAt}
+                      onChange={(e) => {
+                        setScheduledAt(e.target.value);
+                        if (scheduleInputError) setScheduleInputError(null);
+                      }}
+                      disabled={isReadOnly || updatingStatus}
+                      error={scheduleInputError ?? undefined}
+                      className="font-mono"
+                    />
+
+                    <div className="space-y-2">
+                      <span className="block text-sm font-medium text-text-muted">
+                        Atalhos rápidos
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {SCHEDULE_SHORTCUTS.map((shortcut) => (
+                          <button
+                            key={shortcut.label}
+                            type="button"
+                            disabled={isReadOnly || updatingStatus}
+                            onClick={() => {
+                              setScheduledAt(buildQuickScheduleInput(shortcut.daysOffset, shortcut.hours, shortcut.minutes));
+                              if (scheduleInputError) setScheduleInputError(null);
+                            }}
+                            className="px-2.5 py-1.5 text-caption font-medium rounded-lg bg-surface-sunken border border-border text-text-muted hover:text-text hover:border-status-agendado/50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {shortcut.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-status-agendado/20">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={updatingStatus}
+                      onClick={handleCancelSchedule}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={updatingStatus}
+                      disabled={isReadOnly || updatingStatus}
+                      icon={<Check className="w-4 h-4" aria-hidden />}
+                      onClick={handleConfirmSchedule}
+                    >
+                      Confirmar Agendamento
+                    </Button>
+                  </div>
+                </div>
+              ) : status === 'Serviço Agendado' && scheduledAt ? (
+                <div className="bg-status-agendado/10 border border-status-agendado/30 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-4 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-status-agendado/15 border border-status-agendado/30 text-status-agendado flex items-center justify-center shrink-0">
+                      <CalendarClock className="w-5 h-5" aria-hidden />
+                    </div>
+                    <div>
+                      <p className="text-caption uppercase tracking-wider font-semibold text-status-agendado">
+                        Serviço Agendado para
+                      </p>
+                      <p className="text-body font-mono font-semibold text-text tabular-nums">
+                        {toBrazilianDateTime(scheduledAt)}
+                      </p>
+                    </div>
+                  </div>
+                  {!isReadOnly && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setScheduleInputError(null);
+                        setPendingScheduleMode(true);
+                      }}
+                    >
+                      Reagendar
+                    </Button>
+                  )}
+                </div>
+              ) : null}
 
               {(status === 'Finalizado' || status === 'Pronto para Retirada') && (
                 <div className="space-y-4 p-4 bg-surface-sunken border border-border">

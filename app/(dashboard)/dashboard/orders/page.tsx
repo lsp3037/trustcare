@@ -87,6 +87,7 @@ interface ServiceOrder {
   client_id?: string;
   pago?: boolean;
   analysis_started_at?: string;
+  scheduled_at?: string | null;
   clients: { name: string } | null;
 }
 
@@ -536,7 +537,7 @@ function OrdersContent() {
                       </div>
                     )}
 
-                    <SlaTracker variant="mini" startedAt={order?.analysis_started_at} status={order.status} />
+                    <SlaTracker variant="mini" startedAt={order?.analysis_started_at} scheduledAt={order?.scheduled_at} status={order.status} />
                   </div>
 
                   {/* Rodapé do Card */}
@@ -621,7 +622,7 @@ function OrdersContent() {
                       </TD>
                       <TD className="hidden lg:table-cell">
                         <div className="w-44">
-                          <SlaTracker variant="mini" startedAt={order?.analysis_started_at} status={order.status} />
+                          <SlaTracker variant="mini" startedAt={order?.analysis_started_at} scheduledAt={order?.scheduled_at} status={order.status} />
                         </div>
                       </TD>
                       <TD numeric className="text-text-muted hidden md:table-cell">
@@ -668,7 +669,7 @@ function OrdersContent() {
             className="w-auto py-1.5 text-small"
           >
             <option value="" disabled>Alterar status para...</option>
-            {OS_STATUS_FLOW.map((status) => (
+            {OS_STATUS_FLOW.filter((status) => status !== 'Serviço Agendado').map((status) => (
               <option key={status} value={status}>{status}</option>
             ))}
           </Select>

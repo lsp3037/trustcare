@@ -59,4 +59,25 @@ test.describe('Fluxo de Ordem de Serviço (NewOrderForm)', () => {
     await expect(page.getByText(/aberta com sucesso/i)).toHaveCount(0);
     await expect(clientSelect).toHaveValue('');
   });
+
+  test('deve exibir o campo condicional Data e Hora do Agendamento apenas para Serviço Agendado', async ({ page }) => {
+    await page.goto('/dashboard/orders?new=true');
+
+    const statusSelect = page.getByLabel('Status', { exact: true });
+    const scheduledInput = page.getByLabel('Data e Hora do Agendamento');
+
+    // Inicialmente (Em Análise) o campo de agendamento não deve aparecer
+    await expect(statusSelect).toHaveValue('Em Análise');
+    await expect(scheduledInput).toBeHidden();
+
+    // Ao selecionar "Serviço Agendado", o campo condicional obrigatório aparece
+    await statusSelect.selectOption('Serviço Agendado');
+    await expect(scheduledInput).toBeVisible();
+    await expect(scheduledInput).toHaveAttribute('type', 'datetime-local');
+    await expect(scheduledInput).toHaveAttribute('required', '');
+
+    // Ao trocar para outro status, o campo volta a ficar oculto
+    await statusSelect.selectOption('Em Execução');
+    await expect(scheduledInput).toBeHidden();
+  });
 });

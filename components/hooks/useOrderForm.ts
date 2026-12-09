@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { formatDocument, validateDocument } from '@/lib/utils/documentValidation';
+import { localDateTimeInputToIso } from '@/lib/utils/dates';
 import { useFormatProblem } from '@/components/hooks/useFormatProblem';
 import type { NewEquipmentPayload } from '@/components/new-order/EquipmentModal';
 import { fetchOrSeedEquipmentCategories } from '@/lib/equipment-categories';
@@ -131,9 +132,18 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
     });
   };
   const [status, setStatus] = useState('Em Análise');
+  const [scheduledAt, setScheduledAtState] = useState('');
+  const [scheduledAtError, setScheduledAtError] = useState('');
   const [priority, setPriority] = useState('Média');
   const [technicianId, setTechnicianId] = useState('');
   const [deliveryPrediction, setDeliveryPrediction] = useState('');
+
+  const setScheduledAt = (val: string) => {
+    setScheduledAtState(val);
+    if (scheduledAtError && val.trim()) {
+      setScheduledAtError('');
+    }
+  };
 
   // ── Financeiro ───────────────────────────────────────────────────────────────
   const [serviceValue, setServiceValue] = useState('0');
@@ -234,6 +244,13 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
   useEffect(() => {
     setClientsList(clients);
   }, [clients]);
+
+  // Limpa erro de agendamento ao sair do status "Serviço Agendado"
+  useEffect(() => {
+    if (status !== 'Serviço Agendado' && scheduledAtError) {
+      setScheduledAtError('');
+    }
+  }, [status, scheduledAtError]);
 
   // Auto-geração de nome/capacidade para peças inline (RAM / SSD)
   useEffect(() => {
@@ -772,6 +789,7 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
     e.preventDefault();
     setLoading(true);
     setErrorMsg('');
+    setScheduledAtError('');
     setSuccess(false);
 
     if (!clientId) {
@@ -782,6 +800,21 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
     const isProblemEmpty = !reportedProblem || reportedProblem.trim() === '' || reportedProblem === '<p><br></p>';
     if (isProblemEmpty) {
       setErrorMsg('Por favor, descreva o problema relatado.');
+      setLoading(false);
+      return;
+    }
+    if (status === 'Serviço Agendado' && !scheduledAt.trim()) {
+      const msg = 'Informe a data e o horário do agendamento para criar esta O.S.';
+      setScheduledAtError(msg);
+      setErrorMsg(msg);
+      setLoading(false);
+      return;
+    }
+    const scheduledAtIso = status === 'Serviço Agendado' ? localDateTimeInputToIso(scheduledAt) : null;
+    if (status === 'Serviço Agendado' && !scheduledAtIso) {
+      const msg = 'Informe a data e o horário do agendamento para criar esta O.S.';
+      setScheduledAtError(msg);
+      setErrorMsg(msg);
       setLoading(false);
       return;
     }
@@ -814,6 +847,7 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
         equipment_details: equipmentDetails,
         reported_problem: reportedProblem,
         status,
+        scheduled_at: scheduledAtIso,
         priority,
         technician_id: technicianId || null,
         delivery_prediction: deliveryPrediction || null,
@@ -959,6 +993,7 @@ export function useOrderForm({ clients, onSuccess }: UseOrderFormProps) {
     reportedProblem, setReportedProblem,
     formatProblem, formattingProblem,
     status, setStatus,
+    scheduledAt, setScheduledAt, scheduledAtError,
     priority, setPriority,
     technicianId, setTechnicianId,
     deliveryPrediction, setDeliveryPrediction,

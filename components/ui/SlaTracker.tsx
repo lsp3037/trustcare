@@ -1,10 +1,12 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock, CalendarClock } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toBrazilianDateTime } from '@/lib/utils/dates';
 
 interface SlaTrackerProps {
   startedAt?: string | null;
+  scheduledAt?: string | null;
   status?: string;
   variant?: 'mini' | 'full';
 }
@@ -42,12 +44,16 @@ function formatRemaining(ms: number) {
   }
 }
 
-export function SlaTracker({ startedAt, status, variant = 'full' }: SlaTrackerProps) {
+export function SlaTracker({ startedAt, scheduledAt, status, variant = 'full' }: SlaTrackerProps) {
   const [now, setNow] = useState<number>(Date.now());
 
   useEffect(() => {
     // Only tick if it's active
-    const isActive = status !== 'Finalizado' && status !== 'Cancelado' && status !== 'Pronto para Retirada';
+    const isActive =
+      status !== 'Finalizado' &&
+      status !== 'Cancelado' &&
+      status !== 'Pronto para Retirada' &&
+      status !== 'Serviço Agendado';
     if (!startedAt || !isActive) return;
 
     const interval = setInterval(() => {
@@ -58,6 +64,36 @@ export function SlaTracker({ startedAt, status, variant = 'full' }: SlaTrackerPr
 
   if (status === 'Finalizado' || status === 'Cancelado' || status === 'Pronto para Retirada') {
     return null; // Oculta o contador se a O.S já acabou
+  }
+
+  if (status === 'Serviço Agendado' && scheduledAt) {
+    const formatted = toBrazilianDateTime(scheduledAt, { compact: variant === 'mini' });
+    if (formatted) {
+      if (variant === 'mini') {
+        return (
+          <div
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-agendado/10 border border-status-agendado/30 text-status-agendado w-fit max-w-full"
+            title={`Agendado para ${toBrazilianDateTime(scheduledAt)}`}
+          >
+            <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden />
+            <span className="text-caption font-mono tabular-nums font-semibold truncate">
+              {formatted}
+            </span>
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex flex-col gap-2 border border-status-agendado/30 p-4 bg-status-agendado/10 rounded-xl">
+          <span className="text-caption uppercase tracking-wider text-status-agendado font-semibold flex items-center gap-1.5">
+            <CalendarClock className="w-3.5 h-3.5" aria-hidden /> Serviço Agendado
+          </span>
+          <span className="text-h3 font-mono tabular-nums text-text">
+            {formatted}
+          </span>
+        </div>
+      );
+    }
   }
 
   if (!startedAt) {

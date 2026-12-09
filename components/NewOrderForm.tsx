@@ -68,6 +68,9 @@ export default function NewOrderForm({ clients, onSuccess }: NewOrderFormProps) 
           <ProblemSection
             status={orderForm.status}
             setStatus={orderForm.setStatus}
+            scheduledAt={orderForm.scheduledAt}
+            setScheduledAt={orderForm.setScheduledAt}
+            scheduledAtError={orderForm.scheduledAtError}
             priority={orderForm.priority}
             setPriority={orderForm.setPriority}
             technicianId={orderForm.technicianId}

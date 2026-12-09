@@ -1,10 +1,11 @@
 'use client';
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Printer, FileText, Link2, MessageCircle, MoreHorizontal, Trash2, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Printer, FileText, Link2, MessageCircle, MoreHorizontal, Trash2, ChevronDown, CalendarClock } from 'lucide-react';
 import { SlaTracker } from '@/components/ui/SlaTracker';
 import { StatusBadge, Button, buttonClasses, useToast } from '@/components/ui';
 import { generateOrderPdf } from '@/lib/utils/pdfGenerator';
+import { toBrazilianDateTime } from '@/lib/utils/dates';
 import { cn } from '@/lib/utils';
 
 interface OrderHeaderProps {
@@ -15,6 +16,7 @@ interface OrderHeaderProps {
   selectedServices?: any[];
   status: string;
   priority: string;
+  scheduledAt?: string | null;
   onDelete: () => void;
 }
 
@@ -84,6 +86,7 @@ export function OrderHeader({
   selectedServices = [],
   status,
   priority,
+  scheduledAt,
   onDelete,
 }: OrderHeaderProps) {
   const toast = useToast();
@@ -117,6 +120,12 @@ export function OrderHeader({
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 flex-wrap">
               <StatusBadge status={status} />
+              {status === 'Serviço Agendado' && scheduledAt && (
+                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption font-medium font-mono tabular-nums bg-status-agendado/10 text-status-agendado border border-status-agendado/30">
+                  <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  {toBrazilianDateTime(scheduledAt)}
+                </span>
+              )}
               <h1 className="text-h1 text-text">
                 Ordem de Serviço <span className="font-mono">#{osCode}</span>
               </h1>
@@ -209,7 +218,12 @@ export function OrderHeader({
 
         {/* SLA TRACKER REAL */}
         <div className="lg:col-span-1">
-          <SlaTracker variant="full" startedAt={order?.analysis_started_at} status={status} />
+          <SlaTracker
+            variant="full"
+            startedAt={order?.analysis_started_at}
+            status={status}
+            scheduledAt={scheduledAt}
+          />
         </div>
       </div>
     </div>

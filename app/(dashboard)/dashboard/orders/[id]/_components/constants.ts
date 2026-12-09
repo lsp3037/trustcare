@@ -4,7 +4,7 @@ import { ChecklistTemplateItem, OrderChecklist } from './types';
  * A cópia local de STATUS_CONFIG que vivia aqui foi removida — o mapa
  * está em `@/lib/design/status`. Reexportado para não quebrar imports.
  */
-export { OS_STATUS_FLOW } from '@/lib/design/status';
+export { OS_STATUS_FLOW, canTransitionOrderStatus } from '@/lib/design/status';
 
 // ---------------------------------------------------------------------------
 // Defaults contextuais por tipo de equipamento

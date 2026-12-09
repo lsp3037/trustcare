@@ -79,3 +79,56 @@ export function addMonthsPreservingDay(baseDate: Date, monthsToAdd: number): Dat
   }
   return result;
 }
+
+function parseValidDate(value: string | Date | null | undefined): Date | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Converte um timestamp ISO ou Date para 'YYYY-MM-DDTHH:mm' no fuso horário local,
+ * pronto para inputs `<input type="datetime-local">`.
+ */
+export function toLocalDateTimeInput(value: string | Date | null | undefined): string {
+  const date = parseValidDate(value);
+  if (!date) return '';
+  const ymd = formatYMD(date.getFullYear(), date.getMonth() + 1, date.getDate());
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${ymd}T${hours}:${minutes}`;
+}
+
+/**
+ * Formata um timestamp ISO ou Date em horário local no padrão brasileiro
+ * 'DD/MM/YYYY às HH:mm' (ou 'DD/MM · HH:mm' quando `compact` é true).
+ */
+export function toBrazilianDateTime(
+  value: string | Date | null | undefined,
+  options?: { compact?: boolean },
+): string {
+  const date = parseValidDate(value);
+  if (!date) return '';
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+
+  if (options?.compact) {
+    return `${day}/${month} · ${hours}:${minutes}`;
+  }
+  return `${day}/${month}/${year} às ${hours}:${minutes}`;
+}
+
+/**
+ * Converte o valor local 'YYYY-MM-DDTHH:mm' de um `<input type="datetime-local">`
+ * para uma string ISO UTC, retornando `null` se vazio ou inválido.
+ */
+export function localDateTimeInputToIso(value: string | null | undefined): string | null {
+  if (!value || value.trim() === '') return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}

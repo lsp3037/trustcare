@@ -4,7 +4,8 @@ import React from 'react';
 import dynamic from 'next/dynamic';
 import { Card, CardTitle, Field, Input, Select, Skeleton, Button, FileDropzone } from '@/components/ui';
 import { OS_STATUS_FLOW } from '@/lib/design/status';
-import { Sliders, FileText, Wand2, Camera, Paperclip } from 'lucide-react';
+import { toLocalDateTimeInput } from '@/lib/utils/dates';
+import { Sliders, FileText, Wand2, CalendarClock } from 'lucide-react';
 import 'react-quill-new/dist/quill.snow.css';
 
 const ReactQuill = dynamic(() => import('react-quill-new'), {
@@ -26,6 +27,9 @@ const formats = ['bold', 'italic', 'underline', 'list', 'align'];
 interface ProblemSectionProps {
   status: string;
   setStatus: (status: string) => void;
+  scheduledAt?: string;
+  setScheduledAt?: (val: string) => void;
+  scheduledAtError?: string;
   priority: string;
   setPriority: (priority: string) => void;
   technicianId: string;
@@ -54,6 +58,8 @@ interface ProblemSectionProps {
 
 export function ProblemSection({
   status, setStatus,
+  scheduledAt = '', setScheduledAt,
+  scheduledAtError = '',
   priority, setPriority,
   technicianId, setTechnicianId,
   technicians,
@@ -71,6 +77,14 @@ export function ProblemSection({
   onRemoveFile,
 }: ProblemSectionProps) {
   const hasProblem = reportedProblem.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').trim().length > 0;
+
+  const applyQuickSchedule = (daysAhead: number, hours: number, minutes: number) => {
+    if (!setScheduledAt) return;
+    const target = new Date();
+    target.setDate(target.getDate() + daysAhead);
+    target.setHours(hours, minutes, 0, 0);
+    setScheduledAt(toLocalDateTimeInput(target));
+  };
 
   return (
     <div className="space-y-6">
@@ -93,6 +107,60 @@ export function ProblemSection({
               <option value="Média">Média</option>
               <option value="Alta">Alta</option>
             </Select>
+
+            {status === 'Serviço Agendado' && (
+              <div className="sm:col-span-2 rounded-xl border border-status-agendado/30 bg-status-agendado/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="order-scheduled-at"
+                    className="text-sm font-medium text-text flex items-center gap-2"
+                  >
+                    <CalendarClock className="w-4 h-4 text-status-agendado shrink-0" aria-hidden />
+                    <span>
+                      Data e Hora do Agendamento <span className="text-danger" aria-hidden="true">*</span>
+                    </span>
+                  </label>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-caption font-semibold bg-status-agendado/15 text-status-agendado border border-status-agendado/30">
+                    Obrigatório
+                  </span>
+                </div>
+
+                <Input
+                  id="order-scheduled-at"
+                  type="datetime-local"
+                  value={scheduledAt}
+                  onChange={(e) => setScheduledAt?.(e.target.value)}
+                  error={scheduledAtError || undefined}
+                  required
+                  aria-label="Data e Hora do Agendamento"
+                  className="font-mono focus:border-status-agendado focus:outline-status-agendado/40"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyQuickSchedule(1, 9, 0)}
+                    className="px-2.5 py-1 rounded-lg text-caption font-medium bg-surface-sunken border border-border text-text-muted hover:text-text hover:border-status-agendado/50 transition-colors cursor-pointer"
+                  >
+                    Amanhã 09:00
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyQuickSchedule(1, 14, 0)}
+                    className="px-2.5 py-1 rounded-lg text-caption font-medium bg-surface-sunken border border-border text-text-muted hover:text-text hover:border-status-agendado/50 transition-colors cursor-pointer"
+                  >
+                    Amanhã 14:00
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyQuickSchedule(2, 10, 0)}
+                    className="px-2.5 py-1 rounded-lg text-caption font-medium bg-surface-sunken border border-border text-text-muted hover:text-text hover:border-status-agendado/50 transition-colors cursor-pointer"
+                  >
+                    +2 dias 10:00
+                  </button>
+                </div>
+              </div>
+            )}
 
             <Select
               label="Técnico Responsável"

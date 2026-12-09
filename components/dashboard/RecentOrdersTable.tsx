@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ClipboardList, ArrowUpRight } from 'lucide-react';
+import { ClipboardList, ArrowUpRight, CalendarClock } from 'lucide-react';
 import { ServiceOrder } from '@/components/hooks/useDashboardData';
 import { OS_STATUS_FLOW, getStatusDot } from '@/lib/design/status';
+import { toLocalDateTimeInput, localDateTimeInputToIso } from '@/lib/utils/dates';
 import {
   Card,
   CardHeader,
@@ -13,6 +14,7 @@ import {
   EmptyState,
   Modal,
   Button,
+  Input,
   buttonClasses,
   Table,
   THead,
@@ -28,11 +30,39 @@ import { cn } from '@/lib/utils';
 interface RecentOrdersTableProps {
   recentOrders: ServiceOrder[];
   isAdmin: boolean;
-  onUpdateStatus: (orderId: string, status: string) => void;
+  onUpdateStatus: (orderId: string, status: string, scheduledAt?: string | null) => void;
 }
 
 export function RecentOrdersTable({ recentOrders, isAdmin, onUpdateStatus }: RecentOrdersTableProps) {
   const [statusModalOrder, setStatusModalOrder] = useState<ServiceOrder | null>(null);
+  const [pendingScheduled, setPendingScheduled] = useState(false);
+  const [scheduledAtInput, setScheduledAtInput] = useState('');
+  const [scheduledAtError, setScheduledAtError] = useState('');
+
+  const openStatusModal = (order: ServiceOrder) => {
+    setStatusModalOrder(order);
+    setPendingScheduled(false);
+    setScheduledAtInput(toLocalDateTimeInput(order.scheduled_at));
+    setScheduledAtError('');
+  };
+
+  const closeStatusModal = () => {
+    setStatusModalOrder(null);
+    setPendingScheduled(false);
+    setScheduledAtInput('');
+    setScheduledAtError('');
+  };
+
+  const handleConfirmScheduled = () => {
+    if (!statusModalOrder) return;
+    const iso = localDateTimeInputToIso(scheduledAtInput);
+    if (!scheduledAtInput.trim() || !iso) {
+      setScheduledAtError('Informe a data e o horário do agendamento para confirmar.');
+      return;
+    }
+    onUpdateStatus(statusModalOrder.id, 'Serviço Agendado', iso);
+    closeStatusModal();
+  };
 
   const formatEquipmentDetails = (details: string) => {
     if (!details) return '—';
@@ -114,7 +144,7 @@ export function RecentOrdersTable({ recentOrders, isAdmin, onUpdateStatus }: Rec
                       <DropdownMenuItem href={`/dashboard/orders/${order.id}`}>
                         Ver Detalhes
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setStatusModalOrder(order)}>
+                      <DropdownMenuItem onSelect={() => openStatusModal(order)}>
                         Alterar Status
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => window.open(`/dashboard/orders/${order.id}/temp-print`, '_blank')}>
@@ -132,42 +162,98 @@ export function RecentOrdersTable({ recentOrders, isAdmin, onUpdateStatus }: Rec
       {/* Alteração de Status */}
       <Modal
         open={Boolean(statusModalOrder)}
-        onClose={() => setStatusModalOrder(null)}
-        title="Alterar Status da OS"
+        onClose={closeStatusModal}
+        title={pendingScheduled ? 'Agendar Serviço' : 'Alterar Status da OS'}
         description={statusModalOrder ? `OS ${statusModalOrder.codigo_os}` : undefined}
         size="sm"
         footer={
-          <Button variant="ghost" onClick={() => setStatusModalOrder(null)}>
-            Cancelar
-          </Button>
+          pendingScheduled ? (
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setPendingScheduled(false);
+                  setScheduledAtError('');
+                }}
+              >
+                Voltar
+              </Button>
+              <Button onClick={handleConfirmScheduled}>
+                Confirmar Agendamento
+              </Button>
+            </div>
+          ) : (
+            <Button variant="ghost" onClick={closeStatusModal}>
+              Cancelar
+            </Button>
+          )
         }
       >
-        <div className="grid grid-cols-1 gap-1.5">
-          {OS_STATUS_FLOW.map((status) => {
-            const current = statusModalOrder?.status === status;
-            return (
-              <button
-                key={status}
-                type="button"
-                aria-current={current || undefined}
-                onClick={() => {
-                  if (statusModalOrder) onUpdateStatus(statusModalOrder.id, status);
-                  setStatusModalOrder(null);
-                }}
-                className={cn(
-                  'w-full flex items-center gap-2.5 text-left px-3 py-2 text-small border transition-colors cursor-pointer rounded-xl',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                  current
-                    ? 'bg-brand/10 border-brand text-brand font-semibold'
-                    : 'bg-surface-sunken border-border text-text-muted hover:border-border-strong hover:text-text',
-                )}
+        {pendingScheduled ? (
+          <div className="rounded-xl border border-status-agendado/30 bg-status-agendado/10 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="recent-order-scheduled-at"
+                className="text-sm font-medium text-text flex items-center gap-2"
               >
-                <span className={cn('w-2 h-2 shrink-0', getStatusDot(status))} aria-hidden />
-                {status}
-              </button>
-            );
-          })}
-        </div>
+                <CalendarClock className="w-4 h-4 text-status-agendado shrink-0" aria-hidden />
+                <span>
+                  Data e Hora do Agendamento <span className="text-danger" aria-hidden="true">*</span>
+                </span>
+              </label>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-caption font-semibold bg-status-agendado/15 text-status-agendado border border-status-agendado/30">
+                Obrigatório
+              </span>
+            </div>
+            <Input
+              id="recent-order-scheduled-at"
+              type="datetime-local"
+              value={scheduledAtInput}
+              onChange={(e) => {
+                setScheduledAtInput(e.target.value);
+                if (scheduledAtError) setScheduledAtError('');
+              }}
+              error={scheduledAtError || undefined}
+              required
+              aria-label="Data e Hora do Agendamento"
+              className="font-mono focus:border-status-agendado focus:outline-status-agendado/40"
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-1.5">
+            {OS_STATUS_FLOW.map((status) => {
+              const current = statusModalOrder?.status === status;
+              return (
+                <button
+                  key={status}
+                  type="button"
+                  aria-current={current || undefined}
+                  onClick={() => {
+                    if (!statusModalOrder) return;
+                    if (status === 'Serviço Agendado') {
+                      setPendingScheduled(true);
+                      setScheduledAtInput((prev) => prev || toLocalDateTimeInput(statusModalOrder.scheduled_at));
+                      setScheduledAtError('');
+                      return;
+                    }
+                    onUpdateStatus(statusModalOrder.id, status);
+                    closeStatusModal();
+                  }}
+                  className={cn(
+                    'w-full flex items-center gap-2.5 text-left px-3 py-2 text-small border transition-colors cursor-pointer rounded-xl',
+                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                    current
+                      ? 'bg-brand/10 border-brand text-brand font-semibold'
+                      : 'bg-surface-sunken border-border text-text-muted hover:border-border-strong hover:text-text',
+                  )}
+                >
+                  <span className={cn('w-2 h-2 shrink-0', getStatusDot(status))} aria-hidden />
+                  {status}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </Modal>
     </Card>
   );

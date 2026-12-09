@@ -282,4 +282,80 @@ describe('useOrderForm Hook', () => {
       })
     );
   });
+
+  it('deve bloquear submissão e definir scheduledAtError quando status for Serviço Agendado sem data', async () => {
+    const { result } = renderHook(() => useOrderForm({ clients: mockClients, onSuccess: mockOnSuccess }));
+
+    act(() => {
+      result.current.setClientId('client-1');
+      result.current.setReportedProblem('Instalação agendada no cliente');
+      result.current.setStatus('Serviço Agendado');
+      result.current.setScheduledAt('');
+    });
+
+    await act(async () => {
+      const fakeEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+      await result.current.handleSubmit(fakeEvent);
+    });
+
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(result.current.scheduledAtError).toBeTruthy();
+    expect(result.current.errorMsg).toBe(result.current.scheduledAtError);
+  });
+
+  it('deve enviar scheduled_at em formato ISO quando status for Serviço Agendado com data válida', async () => {
+    const { result } = renderHook(() => useOrderForm({ clients: mockClients, onSuccess: mockOnSuccess }));
+
+    const localInput = '2026-05-15T14:30';
+    const expectedIso = new Date(localInput).toISOString();
+
+    act(() => {
+      result.current.setClientId('client-1');
+      result.current.setReportedProblem('Manutenção preventiva agendada');
+      result.current.setStatus('Serviço Agendado');
+      result.current.setScheduledAt(localInput);
+    });
+
+    await act(async () => {
+      const fakeEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+      await result.current.handleSubmit(fakeEvent);
+    });
+
+    expect(mockRpc).toHaveBeenCalledWith(
+      'save_order',
+      expect.objectContaining({
+        order_data: expect.objectContaining({
+          status: 'Serviço Agendado',
+          scheduled_at: expectedIso,
+        }),
+      }),
+    );
+    expect(result.current.scheduledAtError).toBe('');
+  });
+
+  it('deve enviar scheduled_at como null quando status não for Serviço Agendado', async () => {
+    const { result } = renderHook(() => useOrderForm({ clients: mockClients, onSuccess: mockOnSuccess }));
+
+    act(() => {
+      result.current.setClientId('client-1');
+      result.current.setReportedProblem('Notebook superaquecendo');
+      result.current.setStatus('Em Análise');
+      result.current.setScheduledAt('2026-05-15T14:30');
+    });
+
+    await act(async () => {
+      const fakeEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent;
+      await result.current.handleSubmit(fakeEvent);
+    });
+
+    expect(mockRpc).toHaveBeenCalledWith(
+      'save_order',
+      expect.objectContaining({
+        order_data: expect.objectContaining({
+          status: 'Em Análise',
+          scheduled_at: null,
+        }),
+      }),
+    );
+  });
 });

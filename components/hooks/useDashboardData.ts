@@ -6,6 +6,7 @@ import { useCompany } from '@/lib/context/CompanyContext';
 import { useUser } from '@/lib/context/UserContext';
 import { useToast } from '@/components/ui';
 import { toLocalYMD, toBrazilianDate } from '@/lib/utils/dates';
+import { comparisonPeriod } from '@/lib/utils/period';
 
 export interface DateRange {
   from: Date;
@@ -20,6 +21,7 @@ export interface ServiceOrder {
   payment_date?: string;
   created_at: string;
   equipment_details?: string;
+  scheduled_at?: string | null;
   clients: { name: string } | null;
 }
 
@@ -150,10 +152,8 @@ export function useDashboardData(dateRange: DateRange | null) {
 
       // Período anterior com a mesma quantidade de dias, terminando na véspera
       // de `from` — base dos chips de variação nos KPIs.
-      const spanMs = toDate.getTime() - fromDate.getTime();
-      const prevTo = new Date(fromDate.getTime() - 1);
-      const prevFrom = new Date(prevTo.getTime() - spanMs);
-      prevFrom.setHours(0, 0, 0, 0);
+      // A mesma regra desenha a comparação no seletor de período.
+      const { from: prevFrom, to: prevTo } = comparisonPeriod({ from: fromDate, to: toDate });
       const prevFromStr = toLocalYMD(prevFrom);
       const prevToStr = toLocalYMD(prevTo);
 
@@ -306,12 +306,16 @@ export function useDashboardData(dateRange: DateRange | null) {
     }
   };
 
-  const handleUpdateStatus = async (orderId: string, newStatus: string) => {
+  const handleUpdateStatus = async (orderId: string, newStatus: string, scheduledAt?: string | null) => {
     try {
-      const { data, error } = await supabase.rpc('change_order_status', {
+      const rpcParams: { order_id: string; new_status: string; scheduled_at?: string } = {
         order_id: orderId,
         new_status: newStatus,
-      });
+      };
+      if (scheduledAt) {
+        rpcParams.scheduled_at = scheduledAt;
+      }
+      const { error } = await supabase.rpc('change_order_status', rpcParams);
 
       if (error) throw error;
 

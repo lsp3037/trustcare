@@ -114,6 +114,7 @@
      encerrado = verde, morto = vermelho/neutro.
      Fonte única; hoje esse mapa está duplicado em 7 arquivos. */
   --color-status-aguardando: #64748b;  /* neutro — aparelho ainda não chegou */
+  --color-status-agendado: #0ea5e9;    /* frio — atendimento ou recebimento agendado */
   --color-status-analise: #3b82f6;     /* frio — diagnóstico em andamento */
   --color-status-aprovacao: #f59e0b;   /* quente — travado no cliente */
   --color-status-aprovado: #14b8a6;    /* destravado, ainda não executado */
@@ -315,6 +316,7 @@ html.light,
 
   /* Rampa de status — escurecida para manter AA sobre fundo claro */
   --color-status-aguardando: #52525b;
+  --color-status-agendado: #0284c7;
   --color-status-analise: #1d4ed8;
   --color-status-aprovacao: #b45309;
   --color-status-aprovado: #0f766e;
