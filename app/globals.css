@@ -282,6 +282,7 @@ h1, h2 {
 /* Light Theme Variables Override */
 html.light,
 .theme-light {
+  color-scheme: light;
   /* ── Tokens semânticos (tema claro) ──
      Camada nova. À medida que as telas migram para os tokens,
      a inversão de escalas abaixo vai sendo removida. */
@@ -504,4 +505,23 @@ html.light .theme-dark .hover\:text-white:hover {
   html:has(.landing-root) {
     scroll-behavior: smooth;
   }
+}
+
+/* ── Inputs de Data / Data-Hora / Mês com Calendário TrustCare ──
+   Mantém a digitação manual segmentada nativa (dd/mm/aaaa e --:--) com o
+   esquema de cores correto do tema, ocultando o ícone nativo escuro do
+   navegador em favor do botão explícito do DatePickerPopover. */
+html:not(.light) {
+  color-scheme: dark;
+}
+
+.trustcare-date-input::-webkit-calendar-picker-indicator {
+  display: none !important;
+  -webkit-appearance: none;
+}
+
+.trustcare-date-input::-webkit-inner-spin-button,
+.trustcare-date-input::-webkit-clear-button {
+  display: none;
+  -webkit-appearance: none;
 }

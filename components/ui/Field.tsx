@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
+import { DateInputControl, type SupportedDateInputType } from './DatePickerPopover';
 
 /**
  * `useId()` gera ids com `:` (ex.: `:r4:`), válidos em HTML mas que quebram
@@ -67,9 +68,11 @@ type WithField = {
 export const Input = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement> & WithField
->(function Input({ label, hint, error, wrapperClassName, className, id, ...props }, ref) {
+>(function Input({ label, hint, error, wrapperClassName, className, id, type, ...props }, ref) {
   const autoId = useSanitizedId();
   const fieldId = id ?? autoId;
+  const isDateLike = type === 'date' || type === 'datetime-local' || type === 'month';
+
   return (
     <Field
       label={label}
@@ -79,14 +82,27 @@ export const Input = React.forwardRef<
       htmlFor={fieldId}
       className={wrapperClassName}
     >
-      <input
-        ref={ref}
-        id={fieldId}
-        aria-label={label}
-        aria-invalid={error ? true : undefined}
-        className={cn(CONTROL, error && INVALID, className)}
-        {...props}
-      />
+      {isDateLike ? (
+        <DateInputControl
+          ref={ref}
+          id={fieldId}
+          inputType={type as SupportedDateInputType}
+          aria-label={label}
+          aria-invalid={error ? true : undefined}
+          controlClassName={cn(CONTROL, error && INVALID, className)}
+          {...props}
+        />
+      ) : (
+        <input
+          ref={ref}
+          id={fieldId}
+          type={type}
+          aria-label={label}
+          aria-invalid={error ? true : undefined}
+          className={cn(CONTROL, error && INVALID, className)}
+          {...props}
+        />
+      )}
     </Field>
   );
 });
