@@ -29,9 +29,14 @@ export function formatBRL(value: number): string {
   return `${isNeg ? '-' : ''}R$ ${withThousands},${decPart}`;
 }
 
-export function stripHtml(html: string): string {
-  if (!html) return '';
-  let text = String(html)
+export interface PdfTextSpan {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+}
+
+function decodeHtmlEntitiesAndSymbols(html: string): string {
+  return String(html)
     .replace(/\r\n/g, '\n')
     .replace(/&amp;/g, '&')
     .replace(/&nbsp;/g, ' ')
@@ -42,7 +47,14 @@ export function stripHtml(html: string): string {
     .replace(/✅/g, '[OK] ')
     .replace(/❌/g, '[X] ')
     .replace(/✔️/g, '[OK] ')
-    .replace(/✖️/g, '[X] ');
+    .replace(/✖️/g, '[X] ')
+    .replace(/[\u2700-\u27BF]/g, '')
+    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '');
+}
+
+export function stripHtml(html: string): string {
+  if (!html) return '';
+  let text = decodeHtmlEntitiesAndSymbols(html);
 
   // Preserve intentional blank lines created by empty paragraphs/divs in rich-text editors (e.g. Quill <p><br></p>)
   text = text
@@ -52,11 +64,198 @@ export function stripHtml(html: string): string {
     .replace(/<li[^>]*>/gi, '• ')
     .replace(/<\/li>/gi, '\n')
     .replace(/<[^>]*>?/gm, '')
-    .replace(/[\u2700-\u27BF]/g, '')
-    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
     .replace(/[ \t]+\n/g, '\n')
     .trim();
   return text;
+}
+
+export function parseHtmlToStyledLines(html: string): PdfTextSpan[][] {
+  if (!html) return [];
+  let source = decodeHtmlEntitiesAndSymbols(html);
+
+  const hasHtmlTags = /<[a-z][\s\S]*>/i.test(source);
+  if (hasHtmlTags) {
+    // Ignore formatting newlines between HTML tags so only explicit <br>/<p> breaks count
+    source = source
+      .replace(/>\s*\n+\s*</g, '><')
+      .replace(/<(p|div|h[1-6])[^>]*>\s*(?:<br\s*\/?>|\s)*<\/\1>/gi, '<br>');
+  }
+
+  const lines: PdfTextSpan[][] = [[]];
+  let boldDepth = 0;
+  let italicDepth = 0;
+  const listCounters: Array<{ type: 'ul' | 'ol'; count: number }> = [];
+
+  const pushText = (raw: string) => {
+    const text = hasHtmlTags ? raw.replace(/\n+/g, ' ') : raw;
+    if (!hasHtmlTags && text.includes('\n')) {
+      const parts = text.split('\n');
+      parts.forEach((part, idx) => {
+        if (idx > 0) lines.push([]);
+        if (part) {
+          pushSpan(part);
+        }
+      });
+      return;
+    }
+    if (text) pushSpan(text);
+  };
+
+  const pushSpan = (text: string) => {
+    const current = lines[lines.length - 1];
+    const bold = boldDepth > 0;
+    const italic = italicDepth > 0;
+    const last = current[current.length - 1];
+    if (last && last.bold === bold && last.italic === italic) {
+      last.text += text;
+    } else {
+      current.push({ text, bold, italic });
+    }
+  };
+
+  const tokenRegex = /(<[^>]+>)|([^<]+)/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRegex.exec(source)) !== null) {
+    const tag = match[1];
+    const text = match[2];
+
+    if (text) {
+      pushText(text);
+      continue;
+    }
+
+    if (!tag) continue;
+    const lower = tag.toLowerCase();
+    const tagNameMatch = /^<\/?\s*([a-z0-9]+)/i.exec(lower);
+    if (!tagNameMatch) continue;
+    const tagName = tagNameMatch[1];
+    const isClosing = lower.startsWith('</');
+
+    if (tagName === 'br') {
+      lines.push([]);
+    } else if (tagName === 'strong' || tagName === 'b' || /^h[1-6]$/.test(tagName)) {
+      if (isClosing) {
+        boldDepth = Math.max(0, boldDepth - 1);
+        if (/^h[1-6]$/.test(tagName)) {
+          lines.push([]);
+        }
+      } else {
+        boldDepth += 1;
+      }
+    } else if (tagName === 'em' || tagName === 'i') {
+      italicDepth = isClosing ? Math.max(0, italicDepth - 1) : italicDepth + 1;
+    } else if (tagName === 'ul') {
+      if (isClosing) listCounters.pop();
+      else listCounters.push({ type: 'ul', count: 0 });
+    } else if (tagName === 'ol') {
+      if (isClosing) listCounters.pop();
+      else listCounters.push({ type: 'ol', count: 0 });
+    } else if (tagName === 'li') {
+      if (isClosing) {
+        lines.push([]);
+      } else {
+        const top = listCounters[listCounters.length - 1];
+        if (top && top.type === 'ol') {
+          top.count += 1;
+          pushSpan(`${top.count}. `);
+        } else {
+          pushSpan('• ');
+        }
+      }
+    } else if (tagName === 'p' || tagName === 'div') {
+      if (isClosing) {
+        lines.push([]);
+      }
+    }
+  }
+
+  // Trim leading and trailing empty lines while preserving internal blank lines
+  const isLineEmpty = (line: PdfTextSpan[]) =>
+    line.length === 0 || line.every((s) => s.text.trim() === '');
+
+  while (lines.length > 0 && isLineEmpty(lines[0])) {
+    lines.shift();
+  }
+  while (lines.length > 0 && isLineEmpty(lines[lines.length - 1])) {
+    lines.pop();
+  }
+
+  return lines.map((line) => (isLineEmpty(line) ? [] : line));
+}
+
+function getFontStyle(bold: boolean, italic: boolean): 'normal' | 'bold' | 'italic' | 'bolditalic' {
+  if (bold && italic) return 'bolditalic';
+  if (bold) return 'bold';
+  if (italic) return 'italic';
+  return 'normal';
+}
+
+function wrapStyledLines(
+  doc: jsPDF,
+  logicalLines: PdfTextSpan[][],
+  maxWidth: number
+): PdfTextSpan[][] {
+  const wrapped: PdfTextSpan[][] = [];
+
+  for (const line of logicalLines) {
+    if (line.length === 0) {
+      wrapped.push([]);
+      continue;
+    }
+
+    let currentLine: PdfTextSpan[] = [];
+    let currentWidth = 0;
+
+    for (const span of line) {
+      const tokens = span.text.split(/(\s+)/).filter((t) => t.length > 0);
+      doc.setFont('helvetica', getFontStyle(span.bold, span.italic));
+
+      for (const token of tokens) {
+        const tokenWidth = doc.getTextWidth(token);
+        if (currentLine.length > 0 && currentWidth + tokenWidth > maxWidth && token.trim() !== '') {
+          wrapped.push(currentLine);
+          currentLine = [];
+          currentWidth = 0;
+        }
+
+        if (currentLine.length === 0 && token.trim() === '') {
+          continue;
+        }
+
+        const last = currentLine[currentLine.length - 1];
+        if (last && last.bold === span.bold && last.italic === span.italic) {
+          last.text += token;
+        } else {
+          currentLine.push({ text: token, bold: span.bold, italic: span.italic });
+        }
+        currentWidth += tokenWidth;
+      }
+    }
+
+    wrapped.push(currentLine);
+  }
+
+  return wrapped;
+}
+
+function drawStyledLines(
+  doc: jsPDF,
+  lines: PdfTextSpan[][],
+  x: number,
+  startY: number,
+  lineHeight: number
+) {
+  let cursorY = startY;
+  for (const line of lines) {
+    let cursorX = x;
+    for (const span of line) {
+      doc.setFont('helvetica', getFontStyle(span.bold, span.italic));
+      doc.text(span.text, cursorX, cursorY);
+      cursorX += doc.getTextWidth(span.text);
+    }
+    cursorY += lineHeight;
+  }
 }
 
 async function loadImageAsPngDataUrl(url?: string): Promise<LoadedImage | null> {
@@ -320,9 +519,12 @@ export async function generateOrderPdf({ order, company, client, items = [], ser
   y += boxHeight + 7;
 
   // ── PROBLEMA RELATADO & DIAGNÓSTICO ────────────────────────────────────
-  const problemClean = stripHtml(order.reported_problem || 'Problema relatado pelo cliente.');
-  const problemLines = doc.splitTextToSize(problemClean, CONTENT_WIDTH - 9);
-  const problemBoxH = Math.max(10, problemLines.length * 4.2 + 5);
+  doc.setFontSize(8.5);
+  const problemLogicalLines = parseHtmlToStyledLines(
+    order.reported_problem || 'Problema relatado pelo cliente.'
+  );
+  const problemStyledLines = wrapStyledLines(doc, problemLogicalLines, CONTENT_WIDTH - 9);
+  const problemBoxH = Math.max(10, problemStyledLines.length * 4.2 + 5);
 
   y = ensureSpace(problemBoxH + 10, y);
 
@@ -337,16 +539,18 @@ export async function generateOrderPdf({ order, company, client, items = [], ser
   doc.setFillColor(5, 150, 105);
   doc.rect(MARGIN_X, y, 0.9, problemBoxH, 'F');
 
-  doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(39, 39, 42);
-  doc.text(problemLines, MARGIN_X + 4.5, y + 5.2);
+  drawStyledLines(doc, problemStyledLines, MARGIN_X + 4.5, y + 5.2, 4.2);
   y += problemBoxH + 3;
 
-  const reportClean = order.technical_report ? stripHtml(order.technical_report) : '';
-  if (reportClean) {
-    const reportLines = doc.splitTextToSize(reportClean, CONTENT_WIDTH - 9);
-    const reportBoxH = Math.max(10, reportLines.length * 4.2 + 7);
+  const reportLogicalLines = order.technical_report
+    ? parseHtmlToStyledLines(order.technical_report)
+    : [];
+  if (reportLogicalLines.length > 0) {
+    doc.setFontSize(8.3);
+    const reportStyledLines = wrapStyledLines(doc, reportLogicalLines, CONTENT_WIDTH - 9);
+    const reportBoxH = Math.max(10, reportStyledLines.length * 4.2 + 7);
     y = ensureSpace(reportBoxH + 4, y);
 
     doc.setFillColor(250, 250, 250);
@@ -359,10 +563,9 @@ export async function generateOrderPdf({ order, company, client, items = [], ser
     doc.setTextColor(82, 82, 91);
     doc.text('PARECER TÉCNICO', MARGIN_X + 4.5, y + 4.5);
 
-    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.3);
     doc.setTextColor(39, 39, 42);
-    doc.text(reportLines, MARGIN_X + 4.5, y + 8.8);
+    drawStyledLines(doc, reportStyledLines, MARGIN_X + 4.5, y + 8.8, 4.2);
     y += reportBoxH + 3;
   }
 

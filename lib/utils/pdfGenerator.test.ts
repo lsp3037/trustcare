@@ -1,8 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import { generateOrderPdf, formatBRL, stripHtml } from '@/lib/utils/pdfGenerator';
+import {
+  generateOrderPdf,
+  formatBRL,
+  stripHtml,
+  parseHtmlToStyledLines,
+} from '@/lib/utils/pdfGenerator';
 
 const mockSave = vi.fn();
 const mockText = vi.fn();
+const mockSetFont = vi.fn();
 
 vi.mock('jspdf', () => {
   return {
@@ -12,9 +18,9 @@ vi.mock('jspdf', () => {
       this.roundedRect = vi.fn();
       this.setTextColor = vi.fn();
       this.setFontSize = vi.fn();
-      this.setFont = vi.fn();
+      this.setFont = mockSetFont;
       this.setLineWidth = vi.fn();
-      this.getTextWidth = vi.fn().mockReturnValue(25);
+      this.getTextWidth = vi.fn().mockImplementation((text: string) => String(text).length * 2);
       this.text = mockText;
       this.splitTextToSize = vi.fn().mockImplementation((text: string) => String(text).split('\n'));
       this.setDrawColor = vi.fn();
@@ -83,9 +89,31 @@ describe('Official OS PDF Generator', () => {
     );
   });
 
-  it('envia as linhas em branco preservadas para o PDF no Parecer Técnico', async () => {
+  it('preserva negrito, itálico, listas e linhas em branco no parseHtmlToStyledLines', () => {
+    const html =
+      '<p><strong>Diagnóstico</strong></p>' +
+      '<ul><li>Item <em>urgente</em></li></ul>' +
+      '<p><br></p><p><br></p>' +
+      '<p><strong>Serviços orçados</strong></p>';
+
+    const lines = parseHtmlToStyledLines(html);
+
+    expect(lines).toEqual([
+      [{ text: 'Diagnóstico', bold: true, italic: false }],
+      [
+        { text: '• Item ', bold: false, italic: false },
+        { text: 'urgente', bold: false, italic: true },
+      ],
+      [],
+      [],
+      [{ text: 'Serviços orçados', bold: true, italic: false }],
+    ]);
+  });
+
+  it('envia negrito e linhas em branco preservadas para o PDF no Parecer Técnico', async () => {
     mockSave.mockClear();
     mockText.mockClear();
+    mockSetFont.mockClear();
 
     const orderData = {
       order: {
@@ -99,7 +127,7 @@ describe('Official OS PDF Generator', () => {
         equipment_details: 'Notebook Lenovo',
         reported_problem: 'Não liga',
         technical_report:
-          '<p>Diagnóstico</p><p><br></p><p><br></p><p>Serviços orçados</p>',
+          '<p><strong>Diagnóstico</strong></p><p><br></p><p><br></p><p><strong>Serviços orçados</strong></p>',
       },
       company: { name: 'Trust Care' },
       client: { name: 'Elaine Dias' },
@@ -109,8 +137,10 @@ describe('Official OS PDF Generator', () => {
 
     await generateOrderPdf(orderData);
 
+    expect(mockSetFont).toHaveBeenCalledWith('helvetica', 'bold');
+    expect(mockText).toHaveBeenCalledWith('Diagnóstico', expect.any(Number), expect.any(Number));
     expect(mockText).toHaveBeenCalledWith(
-      ['Diagnóstico', '', '', 'Serviços orçados'],
+      'Serviços orçados',
       expect.any(Number),
       expect.any(Number)
     );

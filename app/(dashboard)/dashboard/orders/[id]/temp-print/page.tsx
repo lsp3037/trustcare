@@ -8,7 +8,7 @@ import { LoadingSpinner, Button, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { stripHtml } from '@/lib/utils/pdfGenerator';
+import { sanitizeHtml } from '@/lib/utils/sanitizeHtml';
 
 interface ChecklistTemplateItem {
   id: string;
@@ -485,12 +485,18 @@ function PrintDocumentContent({
             </div>
             <div className="border-t border-black/15 pt-2">
               <span className="text-caption font-bold text-text-subtle uppercase block">Defeito Relatado pelo Cliente</span>
-              <p className="text-small text-black italic mt-0.5 whitespace-pre-wrap">{stripHtml(order.reported_problem || '')}</p>
+              <div
+                className="text-small text-black italic mt-0.5 break-words prose prose-sm max-w-none prose-p:my-0 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-strong:text-black prose-headings:text-black"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(order.reported_problem || '') }}
+              />
             </div>
             {order.technical_report && (
               <div className="border-t border-black/15 pt-2">
                 <span className="text-caption font-bold text-text-subtle uppercase block">Parecer / Laudo Técnico do Serviço</span>
-                <p className="text-small text-black font-medium mt-0.5 whitespace-pre-wrap">{stripHtml(order.technical_report)}</p>
+                <div
+                  className="text-small text-black mt-0.5 break-words prose prose-sm max-w-none prose-p:my-0 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-strong:font-bold prose-strong:text-black prose-headings:font-bold prose-headings:text-black"
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(order.technical_report) }}
+                />
               </div>
             )}
           </div>
