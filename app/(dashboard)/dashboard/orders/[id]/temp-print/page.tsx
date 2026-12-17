@@ -8,6 +8,7 @@ import { LoadingSpinner, Button, EmptyState } from '@/components/ui';
 import { supabase } from '@/lib/supabase/client';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
+import { stripHtml } from '@/lib/utils/pdfGenerator';
 
 interface ChecklistTemplateItem {
   id: string;
@@ -415,35 +416,6 @@ function PrintDocumentContent({
   checklistTemplateItems = DEFAULT_TEMPLATE_ITEMS
 }: any) {
   const currentDate = new Date().toLocaleDateString('pt-BR');
-
-  const stripHtml = (html: string) => {
-    if (!html) return '';
-    let text = String(html);
-    
-    text = text.replace(/&amp;/g, '&');
-    
-    text = text
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/✅/g, '[OK] ')
-      .replace(/❌/g, '[X] ')
-      .replace(/✔️/g, '[OK] ')
-      .replace(/✖️/g, '[X] ')
-      .replace(/<\/(p|div|h[1-6])>/gi, '\n')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<li>/gi, '• ')
-      .replace(/<\/li>/gi, '\n')
-      .replace(/<[^>]*>?/gm, '')
-      .replace(/[\u2700-\u27BF]/g, '')
-      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
-      .replace(/\n\s*\n/g, '\n')
-      .trim();
-      
-    return text;
-  };
 
   return (
     <div className="space-y-6 flex flex-col justify-between h-full bg-white text-black p-1 font-sans">

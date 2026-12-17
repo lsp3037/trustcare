@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { generateOrderPdf, formatBRL } from '@/lib/utils/pdfGenerator';
+import { generateOrderPdf, formatBRL, stripHtml } from '@/lib/utils/pdfGenerator';
 
 const mockSave = vi.fn();
 const mockText = vi.fn();
@@ -16,7 +16,7 @@ vi.mock('jspdf', () => {
       this.setLineWidth = vi.fn();
       this.getTextWidth = vi.fn().mockReturnValue(25);
       this.text = mockText;
-      this.splitTextToSize = vi.fn().mockImplementation((text: string) => [text]);
+      this.splitTextToSize = vi.fn().mockImplementation((text: string) => String(text).split('\n'));
       this.setDrawColor = vi.fn();
       this.line = vi.fn();
       this.addImage = vi.fn();
@@ -66,5 +66,53 @@ describe('Official OS PDF Generator', () => {
     await expect(generateOrderPdf(orderData)).resolves.toBeUndefined();
     expect(mockSave).toHaveBeenCalledWith('OS_TC-2026-0001_Maria_Souza.pdf');
     expect(mockText).toHaveBeenCalledWith('Trust Care - Consultoria em T.I', 15, 15.5);
+  });
+
+  it('preserva linhas em branco e listas no stripHtml do laudo técnico', () => {
+    const html =
+      '<p><strong>Diagnóstico</strong></p>' +
+      '<ul><li>❌ Item 1</li><li>❌ Item 2</li></ul>' +
+      '<p><br></p><p><br></p><p><br></p>' +
+      '<p>&nbsp;</p>' +
+      '<p><strong>Serviços orçados</strong></p>';
+
+    const result = stripHtml(html);
+
+    expect(result).toBe(
+      'Diagnóstico\n• [X]  Item 1\n• [X]  Item 2\n\n\n\n\nServiços orçados'
+    );
+  });
+
+  it('envia as linhas em branco preservadas para o PDF no Parecer Técnico', async () => {
+    mockSave.mockClear();
+    mockText.mockClear();
+
+    const orderData = {
+      order: {
+        codigo_os: 'TC-2026-0056',
+        status: 'Aguardando Aprovação',
+        priority: 'Média',
+        service_value: 100,
+        discount: 0,
+        total_value: 100,
+        created_at: '2026-12-09T10:00:00Z',
+        equipment_details: 'Notebook Lenovo',
+        reported_problem: 'Não liga',
+        technical_report:
+          '<p>Diagnóstico</p><p><br></p><p><br></p><p>Serviços orçados</p>',
+      },
+      company: { name: 'Trust Care' },
+      client: { name: 'Elaine Dias' },
+      items: [],
+      services: [],
+    };
+
+    await generateOrderPdf(orderData);
+
+    expect(mockText).toHaveBeenCalledWith(
+      ['Diagnóstico', '', '', 'Serviços orçados'],
+      expect.any(Number),
+      expect.any(Number)
+    );
   });
 });

@@ -29,11 +29,11 @@ export function formatBRL(value: number): string {
   return `${isNeg ? '-' : ''}R$ ${withThousands},${decPart}`;
 }
 
-function stripHtml(html: string): string {
+export function stripHtml(html: string): string {
   if (!html) return '';
-  let text = String(html);
-  text = text.replace(/&amp;/g, '&');
-  text = text
+  let text = String(html)
+    .replace(/\r\n/g, '\n')
+    .replace(/&amp;/g, '&')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -42,15 +42,19 @@ function stripHtml(html: string): string {
     .replace(/✅/g, '[OK] ')
     .replace(/❌/g, '[X] ')
     .replace(/✔️/g, '[OK] ')
-    .replace(/✖️/g, '[X] ')
+    .replace(/✖️/g, '[X] ');
+
+  // Preserve intentional blank lines created by empty paragraphs/divs in rich-text editors (e.g. Quill <p><br></p>)
+  text = text
+    .replace(/<(p|div|h[1-6])[^>]*>\s*(?:<br\s*\/?>|\s)*<\/\1>/gi, '\n')
     .replace(/<\/(p|div|h[1-6])>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li>/gi, '• ')
+    .replace(/<li[^>]*>/gi, '• ')
     .replace(/<\/li>/gi, '\n')
     .replace(/<[^>]*>?/gm, '')
     .replace(/[\u2700-\u27BF]/g, '')
     .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')
-    .replace(/\n\s*\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
     .trim();
   return text;
 }
@@ -339,8 +343,8 @@ export async function generateOrderPdf({ order, company, client, items = [], ser
   doc.text(problemLines, MARGIN_X + 4.5, y + 5.2);
   y += problemBoxH + 3;
 
-  if (order.technical_report) {
-    const reportClean = stripHtml(order.technical_report);
+  const reportClean = order.technical_report ? stripHtml(order.technical_report) : '';
+  if (reportClean) {
     const reportLines = doc.splitTextToSize(reportClean, CONTENT_WIDTH - 9);
     const reportBoxH = Math.max(10, reportLines.length * 4.2 + 7);
     y = ensureSpace(reportBoxH + 4, y);

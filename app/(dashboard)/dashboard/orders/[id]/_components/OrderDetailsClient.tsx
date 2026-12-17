@@ -869,7 +869,18 @@ export function OrderDetailsClient({
     <>
       <div className="space-y-8 print:hidden">
         <OrderHeader
-          order={order}
+          order={{
+            ...order,
+            status,
+            priority,
+            reported_problem: reportedProblem,
+            technical_report: technicalReport,
+            service_value: parseFloat(serviceValue) || 0,
+            discount: parseFloat(discount) || 0,
+            total_value: parseFloat(totalValue) || 0,
+            delivery_prediction: deliveryPrediction || null,
+            scheduled_at: status === 'Serviço Agendado' ? localDateTimeInputToIso(scheduledAt) : null,
+          }}
           client={client}
           company={company}
           selectedProducts={selectedProducts}
